@@ -1,12 +1,12 @@
-# catkit
+# catkit-py
 
 Instructions for coding agents. Codex reads this file; Claude Code reads it
 through `CLAUDE.md`'s `@AGENTS.md` import.
 
-catkit is the Python code shared by the chocs-cat command-line tools: tack and
-corral today. It is published to PyPI as `chocs-catkit` and imported as
-`chocs_catkit`; the name `catkit` on PyPI is an unrelated project. The Go tools
-don't use it.
+catkit-py is the home for Python code that chocs-cat projects have in common:
+today, the command-line tools tack and corral. Its package, catkit for short,
+is published to PyPI as `chocs-catkit` and imported as `chocs_catkit`; the name
+`catkit` on PyPI is an unrelated project. The Go tools don't use it.
 
 ## Before you start
 
@@ -49,7 +49,7 @@ don't use it.
 
 ## Roadmap: GitHub Issues
 
-The roadmap is the issue list on `chocs-cat/catkit`. Keep it current:
+The roadmap is the issue list on `chocs-cat/catkit-py`. Keep it current:
 
 - **File ideas as issues, don't just mention them.** When you or the user
   come up with a feature, a follow-up, a bug, or a loose end you won't handle
