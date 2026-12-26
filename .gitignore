@@ -228,3 +228,6 @@ __marimo__/
 
 # Notes for one machine only
 CLAUDE.local.md
+
+# The relay workflow's local process files
+/.relay/
