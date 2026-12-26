@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    # Decides whether the checks run. The path filter lives here, not in a
+    # workflow-level paths-ignore: a skipped workflow never reports `CI
+    # passed`, so a pull request it skips would wait on it forever.
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          # Paths nothing in the check command or the build reads, as an
+          # extended regex: a pull request or push that touches only these
+          # skips the checks. Never list this workflow; a change to it must run.
+          SKIP: '^(docs/|[^/]+\.md$|LICENSE$|\.agents/repokit\.toml$|\.github/dependabot\.yml$|\.github/workflows/(pr-title|release)\.yml$|\.release-please-manifest\.json$|release-please-config\.json$)'
+        run: |
+          # Both sides of a rename count, so moving code into docs/ still runs.
+          if [ -n "$PR" ]; then
+            files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+          else
+            # An empty list runs the checks: a new branch, a force push, a manual
+            # run, or a push too big to list in full (the API stops at 300).
+            files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" \
+              --jq 'select(.status == "ahead" and (.files | length) < 300)
+                | .files[] | .filename, (.previous_filename // empty)') || files=
+          fi
+          if grep -qvE "$SKIP" <<<"$files"; then
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    name: check (py${{ matrix.python }})
+    needs: changes
+    # A job skipped by its `if:` reports success, which lets a docs-only pull
+    # request merge. Anything but an explicit `false` runs it, so a failed
+    # `changes` job still runs the checks instead of skipping them.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # Written from [repokit.ci] in .agents/repokit.toml: change the matrix
+    # there first, and keep it small (a job needs a reason there).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.11"}
+          - {python: "3.14"}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: make check
+
+  package:
+    # Installs the built wheel and sdist and imports the package from each,
+    # which catches packaging mistakes the tests, run from the source tree,
+    # can't see.
+    name: package
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - name: Import the package from the wheel and the sdist
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for dist in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
+            env="$RUNNER_TEMP/venv-$(basename "$dist")"
+            uv venv -q --python 3.14 "$env"
+            uv pip install -q --python "$env" "$dist"
+            "$env/bin/python" -c 'from importlib import resources; assert resources.files("chocs_catkit").joinpath("py.typed").is_file()'
+          done
+
+  ok:
+    # The job name is the required status check on the default branch, so
+    # rename it only together with the branch protection.
+    name: CI passed
+    # Without always(), a failed check skips this job, and a skipped job
+    # reports success.
+    if: always()
+    # Every job that must pass, plus `changes`. Leave out jobs that run on
+    # some events only: one skipped on a push would fail this.
+    needs: [changes, check, package]
+    runs-on: ubuntu-latest
+    steps:
+      # Passes only if every job in `needs` but `changes` succeeded, or was
+      # skipped because `changes` found the change docs-only. jq judges all
+      # the results in one expression and `-e` turns false into exit 1, so a
+      # job added to `needs` is covered with no other edit. Don't rewrite it
+      # as a shell loop of `test … || …`: under `bash -e` only the last
+      # iteration's status counts, so an earlier failure passes.
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '(.changes.outputs.code == "false") as $docs
+            | del(.changes)
+            | all(.[]; .result == "success" or ($docs and .result == "skipped"))' \
+            <<<"$NEEDS" >/dev/null
