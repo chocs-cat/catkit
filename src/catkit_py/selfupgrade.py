@@ -19,17 +19,23 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import sysconfig
+import termios
+import threading
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
+from types import FrameType
+from typing import IO, Any
 
 __all__ = [
     "Install",
@@ -37,9 +43,13 @@ __all__ = [
     "Tool",
     "UpgradeResult",
     "by_hand",
+    "ctrl_c_noted",
     "detect",
+    "forget_typing",
     "latest",
     "plan",
+    "restart_command",
+    "run",
 ]
 
 LATEST_TIMEOUT_S = 5
@@ -448,6 +458,96 @@ def plan(tool: Tool, install: Install) -> UpgradeResult:
     return result
 
 
+def run(
+    tool: Tool, install: Install, planned: UpgradeResult, *, output: IO[Any] | int | None = None
+) -> UpgradeResult:
+    """Do what `plan` planned for `install`; anything but a "planned" result comes
+    back as it is. The commands have the terminal's input, so sudo and
+    confirmation prompts work. Both their output streams go to `output`, a file or
+    a descriptor, when it is given (DEC-5).
+
+    It is "upgraded" only when the installed copy then says a newer version: an
+    installer can succeed having done nothing, as uv does for a pinned install.
+
+    Ctrl-C is the installer's to act on (DEC-4): this waits for it to end, starts
+    no further command, and still asks which version is installed now."""
+    if planned.action != "planned":
+        return planned
+    result = UpgradeResult("failed", planned.commands, planned.before, None, planned.latest)
+    result.via = install.via
+    env = {**os.environ, "PWD": NEUTRAL, **install.env}
+    with ctrl_c_noted() as pressed:
+        for argv in planned.commands:
+            if pressed:
+                result.error = f"interrupted before {shlex.join(argv)}"
+                break
+            try:
+                status = subprocess.run(
+                    argv, stdout=output, stderr=output, env=env, cwd=NEUTRAL, check=False
+                ).returncode
+            except OSError as e:
+                result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
+                break
+            if status != 0:
+                how = "was interrupted" if pressed else f"exited with status {status}"
+                result.error = f"{shlex.join(argv)} {how}"
+                break
+        interrupted = bool(result.error and pressed)
+        result.after = _installed_version(install.ask)
+    name = tool.command
+    if interrupted:
+        now = f"{name} {result.after} is" if result.after else f"no {name} that says its version is"
+        result.error += f"; {now} installed now"
+    if result.error:
+        return result
+    finished = f"{shlex.join(planned.commands[-1])} finished, but"
+    if result.after is None:
+        result.error = f"{finished} the installed {name} doesn't say its version"
+    elif not _is_newer(result.after, result.before or ""):
+        result.error = (
+            f"{finished} {name} is still {result.after}, not {result.latest}: "
+            "the install may be pinned to a version"
+        )
+    else:
+        result.action = "upgraded"
+    return result
+
+
+class _Noted:
+    """A handler for Ctrl-C that only notes it."""
+
+    def __init__(self) -> None:
+        self.pressed: list[int] = []
+
+    def __call__(self, number: int, frame: FrameType | None) -> None:
+        self.pressed.append(number)
+
+
+@contextmanager
+def ctrl_c_noted() -> Generator[list[int]]:
+    """Ctrl-C reaches every program in the terminal's foreground, the tool too.
+    Within this it only adds to the list, so that the tool outlives the installer.
+    A program started meanwhile still gets Ctrl-C as usual: exec resets a handler.
+
+    One within another shares its list: what was pressed before `run` keeps it
+    from starting anything, and what is pressed during it is known after. Where the
+    tool was told to ignore Ctrl-C, or outside the main thread, which gets no
+    signals, nothing changes."""
+    before = signal.getsignal(signal.SIGINT)
+    if isinstance(before, _Noted):
+        yield before.pressed
+        return
+    noted = _Noted()
+    if before is signal.SIG_IGN or threading.current_thread() is not threading.main_thread():
+        yield noted.pressed
+        return
+    signal.signal(signal.SIGINT, noted)
+    try:
+        yield noted.pressed
+    finally:
+        signal.signal(signal.SIGINT, before or signal.SIG_DFL)
+
+
 def by_hand(install: Install, *commands: Sequence[str]) -> str:
     """`commands`, or all of `install`'s, as one line for the user's shell that does
     what `run` does: in NEUTRAL, and with `install.env`, without which it could
@@ -491,3 +591,29 @@ def _installed_version(ask: Sequence[str]) -> str | None:
     # Not text=True, which can import the locale's codec.
     m = _SAID.search(out.decode("utf-8", "replace"))
     return m[0] if m else None
+
+
+# --- restarting -------------------------------------------------------------------
+
+
+def restart_command(install: Install, started: Sequence[str], after: str | None) -> list[str]:
+    """What starts the installed copy, now at version `after`, once it has replaced
+    this one, which `started` runs. By that same command when it leads to the
+    installed copy, so that the tool keeps the name it was started by. The path can
+    be gone, or still be an old copy's, such as a keg Homebrew hasn't cleaned up."""
+    same = list(started)
+    if len(same) > 2 and same[-2] == "-m" and "-P" not in same:
+        same.insert(1, "-P")  # not a folder of that name in the current directory
+    if same and "/" in same[0]:
+        with suppress(OSError):  # the current directory is gone
+            same[0] = str(Path(same[0]).absolute())  # it is asked from NEUTRAL
+    if after is not None and _installed_version([*same, "--version"]) == after:
+        return same
+    return list(install.ask[:-1])
+
+
+def forget_typing() -> None:
+    """Drop what was typed while an installer ran: meant for it, or for nothing,
+    it would act in the tool that comes back."""
+    with suppress(OSError, ValueError, AttributeError, termios.error):
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)

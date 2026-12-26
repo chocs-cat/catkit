@@ -226,3 +226,26 @@ class Machine:
         else:
             self.installer(self.path / route, self.sets_new)
         return at
+
+    def install_real(self, route: str, tool: Tool) -> Layout:
+        """`tool` by `pip` or `pipx`, whose upgrade really runs `python -m pip`.
+        pipx up to 1.8 does, and on Python 3.10 PYTHONSAFEPATH means nothing."""
+        at = self.install(route, tool)
+        says = f"print({tool.command!r}, open({str(self.version)!r}).read())\n"
+        real(at, says)
+        (at.folder / "pip.py").write_text(f"open({str(self.version)!r}, 'w').write({NEW!r})\n")
+        if route == "pipx":
+            python = f"$PIPX_HOME/venvs/{tool.package}/bin/python"
+            runs_pip = f'unset PYTHONSAFEPATH\n"{python}" -m pip install || exit 1'
+            self.installer(self.path / "pipx", runs_pip)
+        return at
+
+
+def plant(project: Path, *names: str) -> Path:
+    """Folders in `project` that leave a trace when they are imported."""
+    trace = project / "trace"
+    for name in names:
+        (project / name).mkdir(parents=True)
+        for file in ("__init__.py", "__main__.py"):
+            (project / name / file).write_text(f"open({str(trace)!r}, 'w')\n")
+    return trace

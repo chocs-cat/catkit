@@ -9,9 +9,40 @@ Today those are the command-line tools
 [corral](https://github.com/chocs-cat/corral). It is made for those projects
 rather than for general use.
 
-It is at an early stage: the package is still empty. The first code planned for
-it is what tack and corral use to look for a new release and upgrade
-themselves.
+It is at an early stage: nothing is released yet, and it holds one module.
+
+## Usage
+
+`catkit_py.selfupgrade` lets a command-line tool upgrade itself. It finds out how
+the running copy was installed (Homebrew, uv, pipx or pip), looks up the newest
+version, upgrades that install and no other, and says what starts the new copy.
+Any other install, such as an editable one, gets a reason instead.
+
+```python
+import sys
+
+from catkit_py import selfupgrade
+
+tool = selfupgrade.Tool(
+    command="mytool",
+    package="mytool-cli",  # on PyPI
+    formula="owner/tap/mytool",  # on Homebrew
+    module="mytool",
+    version="1.2.0",  # the one that is running
+)
+
+install = selfupgrade.detect(tool)
+result = selfupgrade.plan(tool, install)  # runs no installer
+if result.action == "planned":
+    result = selfupgrade.run(tool, install, result)
+if result.action == "upgraded":
+    print(f"upgraded {result.before} -> {result.after}")
+elif result.error:
+    sys.exit(result.error)
+```
+
+[docs/design.md](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md)
+has what each part promises.
 
 ## Development
 

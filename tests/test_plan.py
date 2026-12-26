@@ -209,27 +209,17 @@ def test_the_line_to_run_by_hand(
     top: Path, monkeypatch: pytest.MonkeyPatch, route: str, shell: str
 ) -> None:
     """From a project's folder with modules planted in it, for an install whose
-    path needs quoting. pip and pipx really import: pipx up to 1.8 runs
-    `python -m pip`, and on Python 3.10 PYTHONSAFEPATH means nothing."""
+    path needs quoting."""
     machine = Machine(top / "it's a \\ \"$HOME\" 'path")
-    at = machine.install(route, MIXED)
+    really = route in ("pip", "pipx")
+    at = machine.install_real(route, MIXED) if really else machine.install(route, MIXED)
     install = at.detect()
-    upgrades = f"open({str(machine.version)!r}, 'w').write({NEW!r})\n"
-    if route in ("pip", "pipx"):
-        installs.real(at)
-        (at.folder / "pip.py").write_text(upgrades)
-    if route == "pipx":
-        runs_pip = 'unset PYTHONSAFEPATH\n"$PIPX_HOME/venvs/quartz-cli/bin/python" -m pip install'
-        machine.installer(machine.path / "pipx", f"{runs_pip} || exit 1")
-    if route == "uv":
-        uses = f'echo {NEW} > "$UV_TOOL_BIN_DIR/../version"'
+    if route == "uv":  # it needs the variables too
         (machine.top / "bin").mkdir()
+        uses = f'echo {NEW} > "$UV_TOOL_BIN_DIR/../version"'
         machine.installer(machine.path / "uv", uses)
     project = top / "project"
-    for planted in ("pip", "quartz_app", "json"):
-        (project / planted).mkdir(parents=True)
-        for file in ("__init__.py", "__main__.py"):
-            (project / planted / file).write_text(f"open({str(top / 'trace')!r}, 'w')\n")
+    trace = installs.plant(project, "pip", "quartz_app", "json")
     program = FISH if shell == "fish" else "/bin/sh"
     assert program
     monkeypatch.setenv("SHELL", f"/usr/bin/{shell}")
@@ -238,7 +228,7 @@ def test_the_line_to_run_by_hand(
     assert line.startswith("sh -c '" if shell == "fish" else "(cd / && ")
     subprocess.run([program, "-c", line], cwd=project, check=True)
     assert machine.version.read_text().strip() == NEW
-    assert not (top / "trace").exists()
+    assert not trace.exists()
     if route != "pip":
         assert machine.folders == {"/"}
 
