@@ -1,6 +1,8 @@
 """How a command-line tool notices its new releases (docs/design.md, *Noticing
-releases*): what an earlier look found for each install, and whose turn it is to
-look or to mention it, once a day.
+releases*): one look a day for each install, and what it found.
+
+Nothing waits for a look. It is a process of its own, and whoever reads what is
+kept next has its news: a screen once that process has ended, or the next command.
 
 It is all kept in the tool's state folder. A file that is missing, damaged or
 can't be written only means that nothing is said.
@@ -13,15 +15,30 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
+import os
 import secrets
+import signal
+import subprocess
+import sys
 import time
+from dataclasses import astuple
 from pathlib import Path
 
-from catkit_py.selfupgrade import Install, Tool, _is_final, _is_newer
+from catkit_py.selfupgrade import (
+    NEUTRAL,
+    Install,
+    LookupFailed,
+    Tool,
+    _is_final,
+    _is_newer,
+    latest,
+)
 
 __all__ = ["Notices"]
 
 EVERY_S = 24 * 3600
+GIVE_UP_S = 60  # a look that hangs ends then
 LATEST = "latest"  # the newest version a look, or an upgrade, found
 LOOKED, SAID = "looked", "said"  # when the tool last looked, and last mentioned it
 
@@ -50,11 +67,39 @@ class Notices:
         turn, so ask only when there is some."""
         return self._claim(install, SAID)
 
-    def keep(self, install: Install, latest: str | None) -> None:
-        """Keep the `latest` that `plan` found, which counts as the day's look.
+    def keep(self, install: Install, found: str | None) -> None:
+        """Keep the newest version that `plan` found, which counts as the day's look.
         None, when it couldn't tell, changes nothing."""
-        if latest and self._write(install, LATEST, latest):
+        if found and self._write(install, LATEST, found):
             self._write(install, LOOKED, str(_now()))
+
+    def look_if_due(self, install: Install) -> subprocess.Popen[bytes] | None:
+        """Start the day's look, if there is one to make, without waiting for it.
+        What it finds is `news` once the process has ended. None when none started."""
+        if not self._claim(install, LOOKED):
+            return None
+        # All it needs, so that it neither imports the tool nor detects the
+        # install again (DEC-6).
+        facts = [astuple(self.tool), install.via, install.place, str(self.state_dir)]
+        try:
+            return subprocess.Popen(
+                [
+                    sys.executable,
+                    "-P",
+                    "-c",
+                    "from catkit_py import notice; notice._look()",
+                    json.dumps(facts),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                # Not the user's folder, which a relative PYTHONPATH would import from.
+                cwd=NEUTRAL,
+                env={**os.environ, "PWD": NEUTRAL},
+                start_new_session=True,  # closing the terminal doesn't end it
+            )
+        except (OSError, ValueError):
+            return None
 
     def _folder(self, install: Install) -> Path:
         """Where `install`'s files are, whichever version of it asks. OSError when
@@ -106,3 +151,17 @@ class Notices:
                 return self._due(install, what) and self._write(install, what, str(_now()))
         except (OSError, ValueError):
             return False
+
+
+def _look() -> None:
+    """The process `look_if_due` starts. The alarm ends it, whatever hangs. A look
+    that fails leaves what an earlier one found."""
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)  # it inherits one that is ignored
+    signal.alarm(GIVE_UP_S)
+    names, via, place, state_dir = json.loads(sys.argv[1])
+    tool, install = Tool(*names), Install(via, place=place)
+    try:
+        found = latest(tool, install)
+    except LookupFailed:
+        return
+    Notices(tool, Path(state_dir))._write(install, LATEST, found)

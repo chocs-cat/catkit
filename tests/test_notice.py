@@ -1,15 +1,19 @@
 """Noticing a tool's releases (design.md, *Noticing releases*): what is kept for
-each install, and whose turn it is."""
+each install, whose turn it is, and the process that looks."""
 
 from __future__ import annotations
 
 import fcntl
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import IO
 
 import pytest
 
@@ -17,7 +21,7 @@ from catkit_py import notice
 from catkit_py.notice import Notices
 from catkit_py.selfupgrade import Install, Tool
 from tests import installs
-from tests.installs import MIXED, NEW, OLD, TOOLS
+from tests.installs import MIXED, NEW, OLD, TOOLS, Layout
 
 both = pytest.mark.parametrize("tool", TOOLS, ids=["same", "mixed"])
 DAY = 24 * 3600
@@ -137,6 +141,21 @@ def test_two_processes_ask_at_once(state: Path) -> None:
     assert [a + b for a, b in zip(*said, strict=True)] == [1] * 200
 
 
+def test_another_process_was_first(top: Path, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It takes the turn after this one saw that it is free."""
+    install, notices = installs.uv_tool(MIXED, top).detect(), Notices(MIXED, state)
+    real, others = fcntl.flock, []
+
+    def flock(lock: IO[bytes], how: int) -> None:
+        monkeypatch.setattr(fcntl, "flock", real)
+        others.append(notices.may_say(install))
+        real(lock, how)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    assert not notices.may_say(install)
+    assert others == [True]
+
+
 # --- the files --------------------------------------------------------------------
 
 
@@ -208,3 +227,168 @@ def test_a_tool_without_a_state_folder(top: Path) -> None:
     notices.keep(install, NEW)
     assert notices.news(install) is None
     assert not notices.may_say(install)
+
+
+# --- when it looks ----------------------------------------------------------------
+
+
+@pytest.fixture
+def looks(monkeypatch: pytest.MonkeyPatch, top: Path) -> Iterator[list[subprocess.Popen[bytes]]]:
+    """The looks that were started, with a Python that does nothing."""
+    started: list[subprocess.Popen[bytes]] = []
+    python = top / "python"
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(python))
+    yield started
+    for process in started:
+        process.wait(30)
+
+
+@both
+def test_one_look_a_day(
+    top: Path, state: Path, later: Later, looks: list[subprocess.Popen[bytes]], tool: Tool
+) -> None:
+    install, notices = installs.uv_tool(tool, top).detect(), Notices(tool, state)
+
+    def look() -> bool:
+        process = notices.look_if_due(install)
+        looks.extend([process] if process else [])
+        return process is not None
+
+    assert [look(), look()] == [True, False]
+    later(DAY - 1)
+    assert not look()
+    later(1)
+    assert [look(), look()] == [True, False]
+    later(DAY)
+    notices.keep(install, None)  # it couldn't tell, which is no look
+    notices.keep(install, NEW)
+    assert not look()
+    assert notices.may_say(install)  # a turn of its own
+
+
+def test_no_look(top: Path, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """For an install that can't be upgraded, without a state folder, when the turn
+    can't be noted, and when the process can't be started."""
+    install = installs.uv_tool(MIXED, top).detect()
+    assert Notices(MIXED, state).look_if_due(Install(None, reason="it is editable")) is None
+    assert Notices(MIXED, None).look_if_due(install) is None
+    (top / "file").write_text("")
+    assert Notices(MIXED, top / "file").look_if_due(install) is None
+    assert not state.exists()
+    monkeypatch.setattr(sys, "executable", str(top / "not there"))
+    assert Notices(MIXED, state).look_if_due(install) is None
+
+
+# --- the process that looks -------------------------------------------------------
+
+
+def answering(at: Layout, answer: str) -> None:
+    """Makes the copy of catkit-py in `at` run `answer` for what the web says."""
+    with (at.folder / "catkit_py/selfupgrade.py").open("a") as code:
+        code.write(f"\n\ndef _fetch(tool, url):\n    {answer}\n")
+
+
+@pytest.fixture
+def real(top: Path, monkeypatch: pytest.MonkeyPatch) -> Layout:
+    """An installed tool whose Python runs the looks."""
+    at = installs.real(installs.uv_tool(MIXED, top))
+    monkeypatch.setattr(sys, "executable", str(at.python))
+    return at
+
+
+def until(done: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 30
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+CALLER = """
+import os, pathlib, sys
+from catkit_py import notice, selfupgrade
+from catkit_py.selfupgrade import Install
+os.environ["PYTHONPATH"] = "."
+notices = notice.Notices({tool}, pathlib.Path(sys.argv[1]))
+print(notices.look_if_due({install!r}).pid)
+"""
+
+
+def test_the_real_look(top: Path, state: Path, real: Layout) -> None:
+    """Started from a cloned project whose files have the names of modules. PyPI's
+    answer is held back until the program that started it has ended."""
+    held = top / "held"
+    os.mkfifo(held)
+    answering(real, f"return open({str(held)!r}).read()")
+    trace = installs.plant(top / "project", "quartz_app", "json", "signal", "catkit_py")
+    (real.package / "__init__.py").write_text(f"open({str(trace)!r}, 'w')\n")
+    install, notices = real.detect(), Notices(MIXED, state)
+
+    code = CALLER.format(tool=installs.described(MIXED), install=install)
+    # Its output is a pipe, which a look that had it too would keep open.
+    done = subprocess.run(
+        [real.python, "-P", "-c", code, state],
+        cwd=top / "project",
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert done.stderr == ""
+    assert notices.news(install) is None
+    assert notices.look_if_due(install) is None  # it is the day's
+
+    def answer() -> bool:
+        try:
+            fd = os.open(held, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:  # the look isn't reading it yet
+            return False
+        os.write(fd, f'{{"releases": {{"{NEW}": [{{}}]}}}}'.encode())
+        os.close(fd)
+        return True
+
+    until(answer)
+    until(lambda: notices.news(install))
+    assert notices.news(install) == NEW
+    assert not trace.exists()
+
+
+@pytest.mark.parametrize("answer", ["raise LookupFailed('no')", "raise RuntimeError('a bug')"])
+def test_a_look_that_fails(
+    top: Path,
+    state: Path,
+    real: Layout,
+    later: Later,
+    capfd: pytest.CaptureFixture[str],
+    answer: str,
+) -> None:
+    """It says nothing, keeps what was found, and is the day's."""
+    answering(real, f"open({str(top / 'asked')!r}, 'w').close(); {answer}")
+    install, notices = real.detect(), Notices(MIXED, state)
+    notices.keep(install, NEW)
+    later(DAY)
+    process = notices.look_if_due(install)
+    assert process
+    process.wait(30)
+    assert (top / "asked").exists()
+    assert capfd.readouterr() == ("", "")
+    assert notices.news(install) == NEW
+    assert notices.look_if_due(install) is None
+
+
+def test_a_look_that_gets_no_answer(top: Path, state: Path, real: Layout) -> None:
+    """It ends by itself, also when its caller ignores the signal that ends it."""
+    os.mkfifo(top / "never")
+    answering(real, f"open({str(top / 'never')!r}).read()")
+    code = real.folder / "catkit_py/notice.py"
+    text = code.read_text()
+    assert "\nGIVE_UP_S = 60 " in text
+    code.write_text(text.replace("\nGIVE_UP_S = 60 ", "\nGIVE_UP_S = 1 "))
+    before = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+    try:
+        process = Notices(MIXED, state).look_if_due(real.detect())
+    finally:
+        signal.signal(signal.SIGALRM, before)
+    assert process
+    assert process.wait(30) == -signal.SIGALRM
