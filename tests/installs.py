@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
 import sys
 from collections.abc import Sequence
@@ -31,6 +32,22 @@ def keg_name(tool: Tool) -> str:
 
 def sdist(tool: Tool, version: str) -> str:
     return f"{re.sub('[-_.]+', '_', tool.package).lower()}-{version}"
+
+
+def formula(sdist: str) -> str:
+    """A formula that builds from the file `sdist`.tar.gz."""
+    files = "https://files.pythonhosted.org/packages/6e/66/8b"
+    return f"""\
+class Made < Formula
+  homepage "https://example.org/made-up"
+  url "{files}/{sdist}.tar.gz"
+  sha256 "78"
+
+  resource "textual" do
+    url "{files}/textual-8.2.8.tar.gz"
+  end
+end
+"""
 
 
 @dataclass
@@ -101,7 +118,7 @@ def uv_tool(tool: Tool, top: Path, name: str | None = None, direct_url: object =
     (at.prefix / "uv-receipt.toml").write_text(
         f'[tool]\nrequirements = [{{ name = "{name or tool.package}" }}]\n'
         f'entrypoints = [{{ name = "{tool.command}", '
-        f'install-path = "{top}/bin/{tool.command}" }}]\n'
+        f"install-path = {json.dumps(str(top / 'bin' / tool.command))} }}]\n"
     )
     return at
 
@@ -140,3 +157,72 @@ def described(tool: Tool) -> str:
     """`tool` as the code of a program that uses catkit-py."""
     names: Sequence[str] = (tool.command, tool.package, tool.formula, tool.module, tool.version)
     return f"selfupgrade.Tool{tuple(names)!r}"
+
+
+@dataclass
+class Machine:
+    """Stub installers on PATH, which change the version the installed copy says.
+    Each logs its arguments and folder and prints a line."""
+
+    top: Path
+
+    @property
+    def path(self) -> Path:
+        return self.top / "path"
+
+    @property
+    def version(self) -> Path:
+        """What the installed copy says its version is."""
+        return self.top / "version"
+
+    def quoted(self, name: str) -> str:
+        return shlex.quote(str(self.top / name))
+
+    def script(self, path: Path, body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def installer(self, path: Path, then: str = "", code: int = 0) -> None:
+        self.script(
+            path,
+            f'echo "$(basename "$0") $*" >> {self.quoted("log")}\n'
+            f"pwd -P >> {self.quoted('folders')}\n"
+            f'echo "installer output"\necho "installer errors" >&2\n{then}\nexit {code}',
+        )
+
+    def says(self, tool: Tool) -> str:
+        return f'echo "{tool.command} $(cat {self.quoted("version")})"'
+
+    @property
+    def sets_new(self) -> str:
+        return f"echo {NEW} > {self.quoted('version')}"
+
+    @property
+    def runs(self) -> list[str]:
+        """What the installers were run with."""
+        log = self.top / "log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    @property
+    def folders(self) -> set[str]:
+        """Where they ran."""
+        return set((self.top / "folders").read_text().splitlines())
+
+    def install(self, route: str, tool: Tool) -> Layout:
+        """`tool` by `route`, with a stub installer that upgrades it."""
+        at = laid_out(route, tool, self.top)
+        self.version.write_text(OLD)
+        if route == "pip":  # the environment's own Python upgrades, and says the version
+            says = f'case "$*" in *--version) {self.says(tool)}; exit;; esac'
+            self.installer(at.python, self.sets_new)
+            text = at.python.read_text()
+            at.python.write_text(text.replace("\n", f"\n{says}\n", 1))
+            return at
+        self.script(Path(at.detect().ask[0]), self.says(tool))
+        if route == "homebrew":
+            self.installer(self.path / "brew", f'[ "$1" = update ] || {self.sets_new}')
+        else:
+            self.installer(self.path / route, self.sets_new)
+        return at

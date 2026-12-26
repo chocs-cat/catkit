@@ -12,6 +12,7 @@ standard library's own late imports included."""
 
 from __future__ import annotations
 
+import http.client
 import importlib
 import json
 import os
@@ -19,18 +20,36 @@ import re
 import shlex
 import shutil
 import site
+import subprocess
 import sys
 import sysconfig
 import tomllib
+import urllib.error
 import urllib.request
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 
-__all__ = ["Install", "Tool", "detect"]
+__all__ = [
+    "Install",
+    "LookupFailed",
+    "Tool",
+    "UpgradeResult",
+    "by_hand",
+    "detect",
+    "latest",
+    "plan",
+]
 
-NEUTRAL = "/"  # always there, and no project's folder
+LATEST_TIMEOUT_S = 5
+VERSION_TIMEOUT_S = 60  # the first run after an upgrade compiles everything
+
+# Every program started here runs in this folder, never in the user's: that can be
+# a cloned project's, and `python -m` looks for its module in the current folder
+# first. `-P` and PYTHONSAFEPATH come on top and aren't enough alone: Python before
+# 3.11 knows neither, and an installer may run on one.
+NEUTRAL = "/"  # always there, and no project's
 
 
 @dataclass(frozen=True)
@@ -253,7 +272,189 @@ def _pipx(tool: Tool, prefix: Path) -> Install:
     )
 
 
+# --- the newest version -----------------------------------------------------------
+
+
+class LookupFailed(Exception):
+    """The newest version can't be found out; the message says why, for people."""
+
+
+def latest(tool: Tool, install: Install) -> str:
+    """The newest version that upgrading `install` would get. LookupFailed when
+    that can't be found out, which is not the same as having it."""
+    if install.via is None:
+        raise LookupFailed(f"this install can't be upgraded: {install.reason}")
+    if install.via == "homebrew":
+        owner, tap, name = tool.formula.split("/")
+        repository = f"https://raw.githubusercontent.com/{owner}/homebrew-{tap}"
+        return _from_formula(tool, _fetch(tool, f"{repository}/HEAD/Formula/{name}.rb"))
+    answer = _fetch(tool, f"https://pypi.org/pypi/{tool.package}/json")
+    return _from_pypi(tool, answer, sys.version_info[:3])
+
+
+def _fetch(tool: Tool, url: str) -> str:
+    agent = {"User-Agent": f"{tool.command}/{tool.version}"}
+    host = url.split("/")[2]
+    try:
+        request = urllib.request.Request(url, headers=agent)
+        with urllib.request.urlopen(request, timeout=LATEST_TIMEOUT_S) as response:
+            return response.read().decode()
+    except urllib.error.HTTPError as e:
+        raise LookupFailed(f"{host} answered {e.code}") from e
+    except (OSError, http.client.HTTPException) as e:
+        raise LookupFailed(f"couldn't reach {host}") from e
+    except ValueError as e:
+        raise LookupFailed(f"{host} gave an answer {tool.command} can't read") from e
+
+
+def _from_formula(tool: Tool, text: str) -> str:
+    """The formula has no version line: its sdist's name has it."""
+    sdist = "[-_.]".join(re.escape(part) for part in re.split(r"[-_.]+", tool.package))
+    m = re.search(rf'^\s*url "[^"]*/(?i:{sdist})-(\d[^/"]*)\.tar\.gz"', text, re.MULTILINE)
+    if not m or not _is_final(m[1]):
+        raise LookupFailed(f"the formula {tool.formula} names no version {tool.command} can read")
+    return m[1]
+
+
+def _from_pypi(tool: Tool, text: str, python: tuple[int, ...]) -> str:
+    """The newest release pip, pipx and uv would install on `python`."""
+    try:
+        releases = json.loads(text)["releases"]
+        usable = [
+            version
+            for version, files in releases.items()
+            if _is_final(version)
+            and any(
+                not f.get("yanked") and _python_ok(f.get("requires_python"), python) for f in files
+            )
+        ]
+    except (ValueError, LookupError, TypeError, AttributeError) as e:
+        raise LookupFailed(f"PyPI gave an answer {tool.command} can't read") from e
+    if not usable:
+        raise LookupFailed("PyPI lists no release for this Python")
+    return max(usable, key=_order)
+
+
+def _is_final(version: str) -> bool:
+    """Whether it is the version of a release, and not of a pre-release."""
+    return re.fullmatch(r"\d+(\.\d+)*(\.post\d+)?", version) is not None
+
+
+_VERSION = re.compile(r"(\d+(?:\.\d+)*)(?:\.post(\d+))?(.*)")
+
+
+def _order(version: str) -> tuple[tuple[int, ...], int]:
+    """Sorts versions: a pre-release before its release, a post-release after."""
+    m = _VERSION.match(version)
+    if not m:
+        return (), 0
+    release = tuple(int(n) for n in m[1].split("."))
+    while release and release[-1] == 0:  # 1.0 and 1.0.0 are one version
+        release = release[:-1]
+    if m[3] and not m[3].startswith("+"):
+        return release, -2
+    return release, int(m[2]) if m[2] else -1
+
+
+def _is_newer(candidate: str, installed: str) -> bool:
+    return _order(candidate) > _order(installed)
+
+
+def _python_ok(requires: object, python: tuple[int, ...]) -> bool:
+    """Whether `python` meets a Requires-Python. One that can't be read isn't met:
+    offering a version the upgrade then can't get would be worse."""
+    if requires is None or requires == "":
+        return True
+    if not isinstance(requires, str):
+        return False
+    clauses = [c.strip() for c in requires.split(",")]
+    return all(_clause_ok(c, python) for c in clauses if c)
+
+
+def _clause_ok(clause: str, python: tuple[int, ...]) -> bool:
+    m = re.fullmatch(r"(~=|==|!=|<=|>=|<|>)\s*(\d+(?:\.\d+)*)(\.\*)?", clause)
+    if not m or (m[3] and m[1] not in ("==", "!=")):
+        return False
+    op, wanted = m[1], tuple(int(n) for n in m[2].split("."))
+    if op == "~=" and len(wanted) < 2:
+        return False
+    size = max(len(wanted), len(python))
+
+    def pad(v: tuple[int, ...]) -> tuple[int, ...]:
+        return v + (0,) * (size - len(v))
+
+    have, want = pad(python), pad(wanted)
+    same = have[: len(wanted)] == wanted if m[3] else have == want
+    return {
+        "~=": have >= want and have[: len(wanted) - 1] == wanted[:-1],
+        "==": same,
+        "!=": not same,
+        "<=": have <= want,
+        ">=": have >= want,
+        "<": have < want,
+        ">": have > want,
+    }[op]
+
+
 # --- upgrading --------------------------------------------------------------------
+
+
+@dataclass
+class UpgradeResult:
+    """What `plan` or `run` came to. Tools print these fields as JSON."""
+
+    action: str  # upgraded | current | planned | failed | unsupported
+    commands: list[list[str]] = field(default_factory=list)  # run, or to run
+    before: str | None = None  # the version installed before
+    after: str | None = None  # the one installed now
+    latest: str | None = None  # the newest one this install can get, when known
+    via: str | None = None  # homebrew | uv | pipx | pip
+    error: str = ""
+
+
+def plan(tool: Tool, install: Install) -> UpgradeResult:
+    """What upgrading `install` would do; runs no installer. "planned" when there
+    is a newer version to get.
+
+    The install may have been upgraded since this copy started. So once there is
+    something newer than the running copy, the installed one is asked its
+    version, and what it says counts (DEC-2)."""
+    before = tool.version
+    if install.via is None:
+        why = f"{tool.command} can't upgrade this install: {install.reason}"
+        return UpgradeResult("unsupported", before=before, after=before, error=why)
+    commands = [list(argv) for argv in install.commands]
+    result = UpgradeResult("failed", commands, before, before, via=install.via)
+    try:
+        result.latest = latest(tool, install)
+    except LookupFailed as e:
+        result.error = (
+            f"couldn't find out {tool.command}'s newest version: {e}. "
+            f"To upgrade anyway: {by_hand(install)}"
+        )
+        return result
+    if _is_newer(result.latest, before):
+        result.before = result.after = _installed_version(install.ask) or before
+    if not _is_newer(result.latest, result.before or ""):
+        result.action, result.commands = "current", []
+        return result
+    if not shutil.which(commands[0][0]):
+        result.error = (
+            f"{commands[0][0]} isn't on PATH, and {tool.command} was installed with it. "
+            f"To upgrade by hand: {by_hand(install)}"
+        )
+        return result
+    result.action, result.after = "planned", None
+    return result
+
+
+def by_hand(install: Install, *commands: Sequence[str]) -> str:
+    """`commands`, or all of `install`'s, as one line for the user's shell that does
+    what `run` does: in NEUTRAL, and with `install.env`, without which it could
+    upgrade another install."""
+    env = [f"{k}={shlex.quote(v)}" for k, v in install.env.items()]
+    lines = [" ".join([*env, shlex.join(argv)]) for argv in commands or install.commands]
+    return _from_neutral(" && ".join(lines)) if lines else ""
 
 
 def _from_neutral(line: str) -> str:
@@ -265,3 +466,28 @@ def _from_neutral(line: str) -> str:
     # Quoted for fish, where a backslash escapes in single quotes too.
     quoted = line.replace("\\", "\\\\").replace("'", "\\'")
     return f"sh -c '{quoted}'"
+
+
+_SAID = re.compile(r"\d+\.\d+\S*")
+
+
+def _installed_version(ask: Sequence[str]) -> str | None:
+    """The version of the copy that is installed now, or None when it can't say.
+    It is asked out of Ctrl-C's reach: pressing it again mustn't lose the answer."""
+    try:
+        out = subprocess.run(
+            ask,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=VERSION_TIMEOUT_S,
+            cwd=NEUTRAL,
+            env={**os.environ, "PWD": NEUTRAL},
+            start_new_session=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Not text=True, which can import the locale's codec.
+    m = _SAID.search(out.decode("utf-8", "replace"))
+    return m[0] if m else None
