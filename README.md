@@ -9,7 +9,19 @@ Today those are the command-line tools
 [corral](https://github.com/chocs-cat/corral). It is made for those projects
 rather than for general use.
 
-It is at an early stage: nothing is released yet.
+It is at an early stage: before 1.0, a new minor version can break the tools that
+use it.
+
+## Install
+
+Add it to a project's dependencies, capped below the next minor version:
+
+```bash
+uv add 'catkit-py>=0.1,<0.2'
+```
+
+It needs Python 3.11 or later, on macOS or Linux, and has no dependencies of its own.
+It is imported as `catkit_py`; `catkit` on PyPI is an unrelated project.
 
 ## Usage
 
@@ -72,9 +84,8 @@ uv sync
 make check
 ```
 
-`make check` runs ruff, ty and the tests, as CI does. The package on PyPI will be
-`catkit-py`, imported as `catkit_py`; `catkit` there is an unrelated project.
+`make check` runs ruff, ty and the tests, as CI does.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](https://github.com/chocs-cat/catkit-py/blob/master/LICENSE).
