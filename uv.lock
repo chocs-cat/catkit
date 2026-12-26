@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.11"
 
 [[package]]
-name = "chocs-catkit"
+name = "catkit-py"
 version = "0.0.0"
 source = { editable = "." }
 

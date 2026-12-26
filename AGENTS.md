@@ -4,9 +4,9 @@ Instructions for coding agents. Codex reads this file; Claude Code reads it
 through `CLAUDE.md`'s `@AGENTS.md` import.
 
 catkit-py is the home for Python code that chocs-cat projects have in common:
-today, the command-line tools tack and corral. Its package, catkit for short,
-is published to PyPI as `chocs-catkit` and imported as `chocs_catkit`; the name
-`catkit` on PyPI is an unrelated project. The Go tools don't use it.
+today, the command-line tools tack and corral. It is published to PyPI as
+`catkit-py` and imported as `catkit_py`; the name `catkit` on PyPI is an
+unrelated project. The Go tools don't use it.
 
 ## Before you start
 

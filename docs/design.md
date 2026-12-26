@@ -2,18 +2,17 @@
 
 catkit-py is the home for Python code that chocs-cat projects have in common.
 When two or more of them need the same thing, it is written and tested once
-here, and each project uses it from the package this repository publishes,
-`chocs-catkit` (catkit for short). Code that only one project needs stays in
-that project.
+here, and each project uses it from the `catkit-py` package this repository
+publishes. Code that only one project needs stays in that project.
 
 Upgrading and release notices, below, are the first shared piece, not the
 whole purpose. Other shared code gets its own section here as it is added.
 
-This document says what catkit promises the projects that use it: the contracts
-other code, stored data and users rely on, and the choices that had real
-trade-offs. Wording, layout and internal structure are not here; the code and
-its tests record them. Settled questions are in [decisions.md](decisions.md),
-cited as `(DEC-n)`.
+This document says what catkit-py promises the projects that use it: the
+contracts other code, stored data and users rely on, and the choices that had
+real trade-offs. Wording, layout and internal structure are not here; the code
+and its tests record them. Settled questions are in
+[decisions.md](decisions.md), cited as `(DEC-n)`.
 
 ## Contents
 
@@ -33,7 +32,7 @@ notices new releases.
 
 ### Describing a tool
 
-`chocs_catkit.selfupgrade.Tool` is what a tool says about itself, all plain
+`catkit_py.selfupgrade.Tool` is what a tool says about itself, all plain
 strings:
 
 | Field | What it is |
@@ -58,7 +57,7 @@ installed, never whichever one is on `PATH`.
 - `via` is `homebrew`, `uv`, `pipx`, `pip` or `None`. With `None`, `reason`
   says why the tool can't upgrade it and what to do instead. That covers
   editable, source, git and local installs, one added to another tool's
-  environment, one-off runs, and any installer catkit doesn't know.
+  environment, one-off runs, and any installer catkit-py doesn't know.
 - **The running files must belong to the environment that would be upgraded**
   (DEC-1). Python can run a tool from outside it, through `PYTHONPATH` or a
   virtual environment that sees the system's packages.
@@ -73,8 +72,8 @@ installed, never whichever one is on `PATH`.
 `latest(tool, install)` returns the newest version that upgrading this install
 would get: the tap's formula for Homebrew, PyPI for the others. It leaves out
 pre-releases, yanked releases, and those whose `Requires-Python` this Python
-doesn't meet or catkit can't read. It raises `LookupFailed`, with a message for
-people, when it can't tell. The request carries nothing but the user agent.
+doesn't meet or catkit-py can't read. It raises `LookupFailed`, with a message
+for people, when it can't tell. The request carries nothing but the user agent.
 
 ### Upgrading
 
@@ -99,10 +98,10 @@ Renaming or removing one is a breaking change.
 - **Output** goes where the tool's own does, or with `output`, a file or a
   descriptor, both of the installer's streams go there (DEC-5).
 - **Everything is imported before the installer starts.** It may delete the
-  running tool's files, catkit's and Python's among them. Once `run` has
-  begun, no catkit function a tool needs until it restarts imports anything.
-  So catkit's modules import at the top, the package loads nothing lazily, and
-  a tool imports catkit before it upgrades.
+  running tool's files, catkit-py's and Python's among them. Once `run` has
+  begun, no catkit-py function a tool needs until it restarts imports anything.
+  So catkit-py's modules import at the top, the package loads nothing lazily,
+  and a tool imports catkit-py before it upgrades.
 
 ### Restarting
 
@@ -117,7 +116,7 @@ replaces the process.
 
 ### Noticing releases
 
-`chocs_catkit.notice.Notices(tool, state_dir)` looks for a release at most once
+`catkit_py.notice.Notices(tool, state_dir)` looks for a release at most once
 a day for each install and remembers what it found.
 
 - `look_if_due` starts the day's look in a process of its own, which outlives

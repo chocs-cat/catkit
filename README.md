@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/chocs-cat/catkit-py/master/docs/logo-dark.svg">
-  <img alt="catkit" src="https://raw.githubusercontent.com/chocs-cat/catkit-py/master/docs/logo-light.svg" height="64">
+  <img alt="catkit-py" src="https://raw.githubusercontent.com/chocs-cat/catkit-py/master/docs/logo-light.svg" height="64">
 </picture>
 
 catkit-py is the home for Python code that chocs-cat projects have in common.
@@ -23,8 +23,7 @@ make check
 ```
 
 `make check` runs ruff, ty and the tests, as CI does. The package on PyPI will be
-`chocs-catkit`, imported as `chocs_catkit`; `catkit` there is an unrelated
-project.
+`catkit-py`, imported as `catkit_py`; `catkit` there is an unrelated project.
 
 ## License
 
