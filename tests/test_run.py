@@ -311,8 +311,8 @@ def test_restarting_a_python_m_start(machine: Machine, web: Web) -> None:
 # --- an upgrade that deletes the running copy -------------------------------------
 
 DELETED = """
-import dataclasses, io, json, sys, urllib.request
-from catkit_py import selfupgrade
+import dataclasses, io, json, pathlib, sys, urllib.request
+from catkit_py import notice, selfupgrade
 from tool_facts import tool, formula
 urllib.request.urlopen = lambda request, timeout: io.BytesIO(formula)
 
@@ -324,13 +324,17 @@ result = selfupgrade.run(tool, install, planned, output=2)
 restart = selfupgrade.restart_command(install, [sys.executable, "-m", tool.module], result.after)
 selfupgrade.forget_typing()
 selfupgrade.by_hand(install)
+notices = notice.Notices(tool, pathlib.Path(sys.argv[1]))
+notices.keep(install, result.latest)
+kept = [notices.news(install), notices.may_say(install)]
+notice.Notices(tool, pathlib.Path("/dev/null")).keep(install, result.latest)
 # The ones that fail take other paths.
 newer = dataclasses.replace(planned, before=result.after)
 again = selfupgrade.run(tool, install, newer, output=2)
 missing = dataclasses.replace(planned, commands=[["not-there"]])
 gone = selfupgrade.run(tool, install, missing)
 seen = list(imported)
-print(json.dumps([dataclasses.asdict(result), restart, again.error, gone.error, seen]))
+print(json.dumps([dataclasses.asdict(result), restart, again.error, gone.error, kept, seen]))
 """
 
 
@@ -348,12 +352,16 @@ def test_homebrew_deletes_the_running_copy(machine: Machine) -> None:
         machine.path / "brew", f'[ "$1" = update ] || {{ rm -r "{keg}" && {machine.sets_new}; }}'
     )
     done = subprocess.run(
-        [at.python, "-P", "-c", DELETED], stdout=subprocess.PIPE, text=True, check=True
+        [at.python, "-P", "-c", DELETED, machine.top / "state"],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
     )
-    result, restart, again, gone, imported = json.loads(done.stdout)
+    result, restart, again, gone, kept, imported = json.loads(done.stdout)
     assert (result["action"], result["after"], result["error"]) == ("upgraded", NEW, "")
     assert restart == [str(machine.top / "opt/quartzite/bin/qz")]
     assert "still 99.1.0" in again
     assert "couldn't run not-there" in gone
+    assert kept == [NEW, True]
     assert imported == []
     assert not keg.exists()
