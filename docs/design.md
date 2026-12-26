@@ -1,23 +1,38 @@
 # Design
 
-What catkit promises the tools that use it: the contracts other code, stored
-data and users rely on, and the choices that had real trade-offs. Wording,
-layout and internal structure are not here; the code and its tests record
-them. Settled questions are in [decisions.md](decisions.md), cited as `(DEC-n)`.
+catkit-py is the home for Python code that chocs-cat projects have in common.
+When two or more of them need the same thing, it is written and tested once
+here, and each project uses it from the `catkit-py` package this repository
+publishes. Code that only one project needs stays in that project.
+
+Upgrading and release notices, below, are the first shared piece, not the
+whole purpose. Other shared code gets its own section here as it is added.
+
+This document says what catkit-py promises the projects that use it: the
+contracts other code, stored data and users rely on, and the choices that had
+real trade-offs. Wording, layout and internal structure are not here; the code
+and its tests record them. Settled questions are in
+[decisions.md](decisions.md), cited as `(DEC-n)`.
 
 ## Contents
 
-- [Describing a tool](#describing-a-tool)
-- [Finding the install](#finding-the-install)
-- [The newest version](#the-newest-version)
-- [Upgrading](#upgrading)
-- [Restarting](#restarting)
-- [Noticing releases](#noticing-releases)
-- [What stays in the tools](#what-stays-in-the-tools)
+- [Upgrading and release notices](#upgrading-and-release-notices)
+  - [Describing a tool](#describing-a-tool)
+  - [Finding the install](#finding-the-install)
+  - [The newest version](#the-newest-version)
+  - [Upgrading](#upgrading)
+  - [Restarting](#restarting)
+  - [Noticing releases](#noticing-releases)
+  - [What stays in the tools](#what-stays-in-the-tools)
 
-## Describing a tool
+## Upgrading and release notices
 
-`chocs_catkit.selfupgrade.Tool` is what a tool says about itself, all plain
+How a command-line tool finds out how it was installed, upgrades itself, and
+notices new releases.
+
+### Describing a tool
+
+`catkit_py.selfupgrade.Tool` is what a tool says about itself, all plain
 strings:
 
 | Field | What it is |
@@ -34,7 +49,7 @@ sdist's name and the user agent (`command/version`). The formula must build
 from the package's sdist on PyPI, because the version is read from that file's
 name.
 
-## Finding the install
+### Finding the install
 
 `detect(tool)` returns an `Install`: how the copy that is running was
 installed, never whichever one is on `PATH`.
@@ -42,7 +57,7 @@ installed, never whichever one is on `PATH`.
 - `via` is `homebrew`, `uv`, `pipx`, `pip` or `None`. With `None`, `reason`
   says why the tool can't upgrade it and what to do instead. That covers
   editable, source, git and local installs, one added to another tool's
-  environment, one-off runs, and any installer catkit doesn't know.
+  environment, one-off runs, and any installer catkit-py doesn't know.
 - **The running files must belong to the environment that would be upgraded**
   (DEC-1). Python can run a tool from outside it, through `PYTHONPATH` or a
   virtual environment that sees the system's packages.
@@ -52,15 +67,15 @@ installed, never whichever one is on `PATH`.
 - `place` identifies the install. An upgrade doesn't change it, and neither
   does starting the tool by another of its environment's Python names.
 
-## The newest version
+### The newest version
 
 `latest(tool, install)` returns the newest version that upgrading this install
 would get: the tap's formula for Homebrew, PyPI for the others. It leaves out
 pre-releases, yanked releases, and those whose `Requires-Python` this Python
-doesn't meet or catkit can't read. It raises `LookupFailed`, with a message for
-people, when it can't tell. The request carries nothing but the user agent.
+doesn't meet or catkit-py can't read. It raises `LookupFailed`, with a message
+for people, when it can't tell. The request carries nothing but the user agent.
 
-## Upgrading
+### Upgrading
 
 `plan(tool, install)` runs no installer; `run(tool, install, planned)` does
 what it planned. Both return an `UpgradeResult`, whose fields the tools print
@@ -83,12 +98,12 @@ Renaming or removing one is a breaking change.
 - **Output** goes where the tool's own does, or with `output`, a file or a
   descriptor, both of the installer's streams go there (DEC-5).
 - **Everything is imported before the installer starts.** It may delete the
-  running tool's files, catkit's and Python's among them. Once `run` has
-  begun, no catkit function a tool needs until it restarts imports anything.
-  So catkit's modules import at the top, the package loads nothing lazily, and
-  a tool imports catkit before it upgrades.
+  running tool's files, catkit-py's and Python's among them. Once `run` has
+  begun, no catkit-py function a tool needs until it restarts imports anything.
+  So catkit-py's modules import at the top, the package loads nothing lazily,
+  and a tool imports catkit-py before it upgrades.
 
-## Restarting
+### Restarting
 
 `restart_command(install, started, after)` is what starts the upgraded tool.
 `started` is the command that runs the current copy, recorded **before** the
@@ -99,9 +114,9 @@ is. A `python -m` start never imports from the current folder.
 `forget_typing` drops what was typed while an installer ran. The tool itself
 replaces the process.
 
-## Noticing releases
+### Noticing releases
 
-`chocs_catkit.notice.Notices(tool, state_dir)` looks for a release at most once
+`catkit_py.notice.Notices(tool, state_dir)` looks for a release at most once
 a day for each install and remembers what it found.
 
 - `look_if_due` starts the day's look in a process of its own, which outlives
@@ -120,7 +135,7 @@ a day for each install and remembers what it found.
   means nothing is said, and what can't be noted isn't done, or it would come
   back at every command. A `state_dir` of `None` means the tool has none.
 
-## What stays in the tools
+### What stays in the tools
 
 All output wording and exit codes, the setting that turns looking off, whether
 a run is interactive, where state is kept, the screens, and what a tool does

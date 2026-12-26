@@ -71,7 +71,7 @@ that, and it can pass a temporary file. Added 2026-12-26.
 
 ## DEC-6: The daily look gets its facts from the caller (2026-12)
 
-The process that looks is catkit's own, and is handed the tool, the install
+The process that looks is catkit-py's own, and is handed the tool, the install
 and the state folder. Having it import the tool and find them out again was
 turned down: each tool would need an entry point for it, and its own way to
 pass on a relative state folder. Added 2026-12-26.
