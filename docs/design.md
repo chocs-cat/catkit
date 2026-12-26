@@ -117,20 +117,24 @@ replaces the process.
 ### Noticing releases
 
 `catkit_py.notice.Notices(tool, state_dir)` looks for a release at most once
-a day for each install and remembers what it found.
+a day for each install and remembers what it found. Each method takes the
+`Install` it is about.
 
 - `look_if_due` starts the day's look in a process of its own, which outlives
   the command, says nothing and ends by itself. It gets all it needs from its
-  caller and imports none of the tool's code (DEC-6). A look that fails counts
-  as the day's and keeps what an earlier one found.
+  caller and imports none of the tool's code (DEC-6). It returns that process,
+  so that a screen can tell when the look has ended, or `None` when it started
+  none. A look that fails counts as the day's and keeps what an earlier one
+  found.
 - `news` is the release an earlier look found, while it is newer than the
   running copy. `may_say` takes the day's turn at mentioning it on the command
   line. `keep` records what `plan` found, which counts as the day's look.
 - An install that can't be upgraded never looks and has no news.
 - **State** is kept in `state_dir`, the tool's own absolute state folder, as
   `releases/<id>/latest`, `looked` and `said`. `<id>` is the first 16
-  hexadecimal digits of the SHA-256 of `via`, a space and `place`. Changing
-  this loses what released tools have kept.
+  hexadecimal digits of the SHA-256 of `via`, a space and `place`. `latest`
+  holds a version, and the other two the time, in seconds since 1970. Changing
+  any of this loses what released tools have kept.
 - State that is missing, damaged or can't be written is never an error: it
   means nothing is said, and what can't be noted isn't done, or it would come
   back at every command. A `state_dir` of `None` means the tool has none.
