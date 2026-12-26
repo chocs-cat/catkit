@@ -9,7 +9,7 @@ Today those are the command-line tools
 [corral](https://github.com/chocs-cat/corral). It is made for those projects
 rather than for general use.
 
-It is at an early stage: nothing is released yet, and it holds one module.
+It is at an early stage: nothing is released yet.
 
 ## Usage
 
@@ -40,6 +40,25 @@ if result.action == "upgraded":
 elif result.error:
     sys.exit(result.error)
 ```
+
+`catkit_py.notice` tells a tool about its own newer releases. At most once a day for
+each install, it looks for one in a process of its own, so nobody waits for it, and
+keeps what it finds in the tool's state folder for the next command:
+
+```python
+from pathlib import Path
+
+from catkit_py import notice
+
+notices = notice.Notices(tool, Path.home() / ".local/state/mytool")
+notices.look_if_due(install)  # returns at once
+news = notices.news(install)  # what an earlier look found
+if news and notices.may_say(install):  # once a day
+    print(f"mytool {news} is out", file=sys.stderr)
+```
+
+After `plan`, `notices.keep(install, result.latest)` records what it found, which
+counts as the day's look.
 
 [docs/design.md](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md)
 has what each part promises.
