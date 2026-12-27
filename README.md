@@ -23,6 +23,10 @@ uv add 'catkit-py>=0.1,<0.2'
 It needs Python 3.11 or later, on macOS or Linux, and has no dependencies of its own.
 It is imported as `catkit_py`; `catkit` on PyPI is an unrelated project.
 
+One module, `catkit_py.tui`, uses [Textual](https://textual.textualize.io), which
+catkit-py doesn't install. A tool that imports it requires Textual itself, within
+`textual>=8.2.8,<9`.
+
 ## Usage
 
 `catkit_py.selfupgrade` lets a command-line tool upgrade itself. It finds out how
@@ -71,6 +75,34 @@ if news and notices.may_say(install):  # once a day
 
 After `plan`, `notices.keep(install, result.latest)` records what it found, which
 counts as the day's look.
+
+`catkit_py.tui` makes the tools' full-screen interfaces look alike. An app based on
+`LookApp`, which is Textual's `App` with the shared look, has a dark and a light theme
+in its own accent, and starts in the dark one:
+
+```python
+from textual.app import ComposeResult
+from textual.widgets import Footer, Static
+
+from catkit_py.tui import Brand, LookApp, status
+
+
+class MyApp(LookApp[None]):
+    BRAND = Brand("mytool", glyph="▲", accent="#c678dd", accent_light="#7a2e91")
+
+    def compose(self) -> ComposeResult:
+        yield Static(status("ok", "3 synced"))
+        yield Static(status("error", "1 failed"))
+        yield Footer()
+
+
+MyApp().run()
+```
+
+`status` gives a text in the colour of one of five words, `ok`, `warn`, `error`,
+`busy` and `muted`, after a glyph. The colours read well on both themes, and text on
+the screen follows a change of theme by itself. `STYLES` has each colour as a Rich
+style and `GLYPHS` each glyph; in a stylesheet the colours are `$status-ok` and so on.
 
 [docs/design.md](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md)
 has what each part promises.

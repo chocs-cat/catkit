@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from rich.cells import cell_len
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.color import Color
@@ -18,9 +20,11 @@ from textual.geometry import Region
 from textual.pilot import Pilot
 from textual.theme import ThemeProvider
 from textual.widget import Widget
-from textual.widgets import Footer, Static
+from textual.widgets import DataTable, Footer, RichLog, Static
 
-from catkit_py.tui import Brand, LookApp
+from catkit_py.tui import GLYPHS, STYLES, Brand, LookApp, status
+
+WORDS = ["ok", "warn", "error", "busy", "muted"]
 
 
 class Look(LookApp[None]):
@@ -151,7 +155,9 @@ def test_it_adds_only_its_documented_names_to_app():
 
     ours, textuals = Bare(), App()
     assert public(dir(ours)) - public(dir(textuals)) == {"BRAND"}
-    private = {n for n in set(dir(ours)) - set(dir(textuals)) if n.startswith("_")}
+    # Where Textual keeps the value of an attribute of its own isn't a new name.
+    kept = {f"_reactive_{name}" for name in dir(textuals)}
+    private = {n for n in dir(ours) if n.startswith("_")} - set(dir(textuals)) - kept
     assert {n for n in private if not n.startswith(("_look_", "__"))} == set()
 
 
@@ -166,3 +172,81 @@ assert not {"catkit_py.tui", "textual", "rich"} & set(sys.modules)
 """
     ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert ran.stdout.split() == ["notice", "selfupgrade"]
+
+
+class Statuses(Plume):
+    """Every status, everywhere a tool puts one. It does nothing on a theme change."""
+
+    CSS = "RichLog { height: 6; } " + " ".join(
+        f"#css-{word} {{ color: $status-{word}; }}" for word in WORDS
+    )
+
+    def compose(self) -> ComposeResult:
+        for word in WORDS:
+            yield Static(status(word, f"whole {word}"), id=f"whole-{word}")
+            part = Text.assemble("plain ", (f"part {word}", STYLES[word]))
+            yield Static(part, id=f"part-{word}")
+            yield Static(f"css {word}", id=f"css-{word}")
+        yield DataTable()
+        yield RichLog()
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_column("State")
+        table.add_row("under the cursor, whose colours win")
+        for word in WORDS:
+            table.add_row(status(word, f"cell {word}"))
+            self.query_one(RichLog).write(status(word, f"line {word}"))
+
+
+@pytest.mark.parametrize("word", WORDS)
+def test_a_status_follows_the_theme_by_itself(word: str):
+    async def steps(pilot: Pilot[Any]) -> None:
+        app = pilot.app
+
+        def colours() -> dict[str, str]:
+            places: dict[str, Widget] = {
+                "cell": app.query_one(DataTable),
+                "line": app.query_one(RichLog),
+                **{n: app.query_one(f"#{n}-{word}") for n in ("whole", "part", "css")},
+            }
+            return {n: drawn(widget, f"{n} {word}")[0] for n, widget in places.items()}
+
+        shades = []
+        for theme in ("plume-dark", "plume-light", "plume-dark"):
+            await switch(pilot, theme)
+            shade = app.theme_variables[f"status-{word}"].lower()
+            assert colours() == dict.fromkeys(("cell", "line", "whole", "part", "css"), shade)
+            shades.append(shade)
+        assert shades[0] != shades[1]
+
+    drive(Statuses(), steps)
+
+
+def test_a_status_is_its_glyph_then_its_text():
+    assert status("ok", "[b]done[/b]").plain == "✓ [b]done[/b]"
+    assert status("ok").plain == "✓"
+    assert status("muted", "exited", glyph="●").plain == "● exited"
+    assert set(GLYPHS) == set(STYLES) == set(WORDS)
+    assert {cell_len(glyph) for glyph in GLYPHS.values()} == {1}
+
+
+@pytest.mark.parametrize("kind", ["dark", "light"])
+def test_the_statuses_can_be_read(kind: str):
+    app = Plume()
+    app.theme = f"plume-{kind}"
+    colours = app.get_css_variables()
+    for word in WORDS:
+        for behind in ("background", "surface", "footer-background"):
+            text, back = (luminance(colours[name]) for name in (f"status-{word}", behind))
+            ratio = (max(text, back) + 0.05) / (min(text, back) + 0.05)
+            assert ratio >= 4.5, f"{word} on {behind}: {ratio:.2f}"
+
+
+def luminance(color: str) -> float:
+    """WCAG 2's relative luminance."""
+    channels = [
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        for c in Color.parse(color).normalized
+    ]
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
