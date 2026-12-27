@@ -22,10 +22,11 @@ from rich.text import Text
 from textual.app import App
 from textual.color import Color
 from textual.content import Content
+from textual.style import Style as TextualStyle
 from textual.theme import BUILTIN_THEMES, Theme
-from textual.widgets import Header
+from textual.widgets import Header, Label
 
-__all__ = ["GLYPHS", "STYLES", "Brand", "FixedHeader", "LookApp", "status"]
+__all__ = ["GLYPHS", "STYLES", "Brand", "FixedHeader", "KeyHints", "LookApp", "status"]
 
 Result = TypeVar("Result")
 
@@ -90,12 +91,20 @@ ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
     width: 76; max-width: 100%; height: auto; max-height: 90%;
     border: thick $accent; background: $surface; padding: 1 2;
 }
-.dialog.wide { width: 90%; max-width: 120; }
+.dialog.wide { width: 90%; min-width: 76; }
+/* As specific as the rule above, so that a tool's `.dialog.wide` wins over both. */
+.-wide .dialog { max-width: 120; }
 .dialog .title { width: 100%; height: auto; margin-bottom: 1; }
 .dialog .body { height: auto; max-height: 100%; overflow-x: hidden; overflow-y: auto; }
 /* Docked, they stay in view, and the body gets the height they leave. */
 .dialog > .title { dock: top; }
 .dialog > .foot { dock: bottom; }
+
+KeyHints { max-width: 100%; }
+KeyHints.dim { text-style: dim; }
+.dialog > KeyHints { dock: bottom; width: 100%; margin-top: 1; }
+/* Level with the text in the buttons beside it. */
+.foot > KeyHints { margin: 1 0 0 1; }
 
 .divided-left { border-left: solid $panel; padding: 0 1; }
 .divided-top { border-top: solid $panel; padding: 0 1; }
@@ -176,6 +185,42 @@ class FixedHeader(Header):
         app = self.app
         assert isinstance(app, LookApp)
         return Content.assemble((f"{app.BRAND.glyph} ", "$accent"), super().format_title())
+
+
+class KeyHints(Label):
+    """The line of keys at the foot of a dialog.
+
+    Each hint is its text, which is Textual markup, and the action of the screen
+    that a click on it runs, or an empty string for none:
+
+        KeyHints(("esc: cancel", "cancel"), ("↑/↓: scroll", ""), classes="dim")
+    """
+
+    ALLOW_SELECT = False
+
+    def __init__(
+        self,
+        *hints: tuple[str, str],
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(self._line(hints), name=name, id=id, classes=classes)
+        self.auto_links = False  # or Textual underlines what a click acts on
+
+    def show(self, *hints: tuple[str, str]) -> None:
+        """Replaces the hints. With none, the line stays, empty."""
+        self.update(self._line(hints))
+
+    @staticmethod
+    def _line(hints: tuple[tuple[str, str], ...]) -> Content:
+        parts = []
+        for text, action in hints:
+            part = Content.from_markup(text)
+            if action:
+                part = part.stylize(TextualStyle.from_meta({"@click": f"screen.{action}"}))
+            parts.append(part)
+        return Content("   ").join(parts)
 
 
 class LookApp(App[Result]):

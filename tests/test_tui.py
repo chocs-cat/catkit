@@ -59,6 +59,13 @@ def drive(app: App[Any], steps: Callable[[Pilot[Any]], Awaitable[None]], **how: 
     asyncio.run(run())
 
 
+async def wait_for(pilot: Pilot[Any], wanted: Callable[[], bool]) -> None:
+    """Until it is as wanted, for what takes more than one round of messages."""
+    async with asyncio.timeout(10):
+        while not wanted():
+            await pilot.pause()
+
+
 async def switch(pilot: Pilot[Any], theme: str) -> None:
     pilot.app.theme = theme
     await pilot.pause()

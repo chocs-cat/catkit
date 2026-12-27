@@ -20,6 +20,8 @@ from tests.test_tui import Plume, drawn, drive, switch
 
 ACCENT = Plume.BRAND.accent
 SHORT = (100, 20)
+# How wide a wide dialog is, by the terminal's columns.
+WIDE = {60: 60, 80: 76, 84: 76, 85: 76, 100: 90, 119: 107, 120: 108, 140: 120, 200: 120}
 SIZES = pytest.mark.parametrize("size", [(80, 24), (100, 30), (140, 40), SHORT])
 
 
@@ -232,7 +234,7 @@ def test_a_dialog_is_as_tall_as_its_content_in_the_middle(size: tuple[int, int],
         await pilot.pause()
         screen = pilot.app.screen
         dialog, body = screen.query_one(".dialog"), screen.query_one(".body")
-        assert dialog.region.width == (min(size[0] * 9 // 10, 120) if "wide" in box else 76)
+        assert dialog.region.width == (WIDE[size[0]] if "wide" in box else 76)
         assert body.region.height == 3
         # Border, padding, title and the line under it; a foot has a line and a button.
         assert dialog.region.height == 3 + 6 + (4 if "form" in box else 0)
@@ -272,13 +274,37 @@ def test_a_dialog_too_tall_scrolls_only_its_body(size: tuple[int, int], box: str
     drive(Plume(), steps, size=size)
 
 
-def test_a_dialog_fits_a_terminal_narrower_than_it():
+@pytest.mark.parametrize("box", ["dialog", "dialog wide"])
+def test_a_dialog_fits_a_terminal_narrower_than_it(box: str):
     async def steps(pilot: Pilot[Any]) -> None:
-        await pilot.app.push_screen(Dialog(3))
+        await pilot.app.push_screen(Dialog(3, box))
         await pilot.pause()
-        assert pilot.app.screen.query_one(".dialog").region.width == 60
+        assert pilot.app.screen.query_one(".dialog").region == Region(0, 7, 60, 9)
 
     drive(Plume(), steps, size=(60, 24))
+
+
+@pytest.mark.parametrize("columns", WIDE)
+def test_a_wide_dialog_is_never_narrower_than_a_plain_one(columns: int):
+    async def steps(pilot: Pilot[Any]) -> None:
+        for box, width in (("dialog", min(columns, 76)), ("dialog wide", WIDE[columns])):
+            await pilot.app.push_screen(Dialog(3, box))
+            await pilot.pause()
+            assert pilot.app.screen.query_one(".dialog").region.width == width
+
+    drive(Plume(), steps, size=(columns, 24))
+
+
+def test_a_tools_own_limit_on_a_wide_dialog_wins():
+    class Tool(Plume):
+        CSS = ".dialog.wide { max-width: 100; }"
+
+    async def steps(pilot: Pilot[Any]) -> None:
+        await pilot.app.push_screen(Dialog(3, "dialog wide"))
+        await pilot.pause()
+        assert pilot.app.screen.query_one(".dialog").region.width == 100
+
+    drive(Tool(), steps, size=(140, 40))
 
 
 def test_a_body_scrolls_in_any_container():
