@@ -11,21 +11,40 @@ the tool requires it, within `>=8.2.8,<9` (DEC-7).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar, TypeVar
 
+from rich.cells import cell_len
 from rich.color import Color as RichColor
 from rich.style import Style
+from rich.table import Table
 from rich.terminal_theme import TerminalTheme
 from rich.text import Text
-from textual.app import App
+from textual.app import App, ComposeResult
+from textual.binding import Binding, BindingType
 from textual.color import Color
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
+from textual.events import Resize
+from textual.screen import ModalScreen
+from textual.style import Style as TextualStyle
 from textual.theme import BUILTIN_THEMES, Theme
-from textual.widgets import Header
+from textual.widgets import Footer, Header, Label, Static
+from textual.widgets._footer import FooterKey  # not public: a test guards it
 
-__all__ = ["GLYPHS", "STYLES", "Brand", "FixedHeader", "LookApp", "status"]
+__all__ = [
+    "GLYPHS",
+    "STYLES",
+    "BarKeys",
+    "Brand",
+    "FixedHeader",
+    "KeyHints",
+    "KeysBar",
+    "KeysPanel",
+    "LookApp",
+    "status",
+]
 
 Result = TypeVar("Result")
 
@@ -64,6 +83,9 @@ _LIGHT = {
 # How much of the text colour the header's and footer's background has (DEC-9).
 _BAR_TINT = 0.04
 
+# The columns from which a screen is `-wide`.
+_WIDE = 120
+
 _STYLESHEET = """
 Header, .title-bar { background: $footer-background; }
 .title-bar { height: 1; width: 1fr; padding: 0 1; text-style: bold; }
@@ -80,6 +102,8 @@ Footer { height: 3; padding: 1 0; }
 /* Not the keys of a group, which Textual keeps together. */
 .-wide Footer > FooterKey { margin-right: 2; }
 
+KeysBar > .keys-gap { width: 1fr; min-width: 1; height: 1; }
+
 /* The bar alone: its default colour is also the selected row's (DEC-9). */
 Underline > .underline--bar { color: $accent; }
 
@@ -90,12 +114,22 @@ ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
     width: 76; max-width: 100%; height: auto; max-height: 90%;
     border: thick $accent; background: $surface; padding: 1 2;
 }
-.dialog.wide { width: 90%; max-width: 120; }
+.dialog.wide { width: 90%; min-width: 76; }
+/* As specific as the rule above, so that a tool's `.dialog.wide` wins over both. */
+.-wide .dialog { max-width: 120; }
 .dialog .title { width: 100%; height: auto; margin-bottom: 1; }
 .dialog .body { height: auto; max-height: 100%; overflow-x: hidden; overflow-y: auto; }
 /* Docked, they stay in view, and the body gets the height they leave. */
 .dialog > .title { dock: top; }
 .dialog > .foot { dock: bottom; }
+
+KeyHints { max-width: 100%; }
+KeyHints.dim { text-style: dim; }
+.dialog > KeyHints { dock: bottom; width: 100%; margin-top: 1; }
+/* Level with the text in the buttons beside it. */
+.foot > KeyHints { margin: 1 0 0 1; }
+
+KeysPanel > .dialog { border-title-style: bold; }
 
 .divided-left { border-left: solid $panel; padding: 0 1; }
 .divided-top { border-top: solid $panel; padding: 0 1; }
@@ -178,6 +212,239 @@ class FixedHeader(Header):
         return Content.assemble((f"{app.BRAND.glyph} ", "$accent"), super().format_title())
 
 
+@dataclass(frozen=True, kw_only=True)
+class BarKeys:
+    """What a `KeysBar` shows now. An action is named as its binding has it."""
+
+    left: Iterable[str] = ()
+    """The actions always at the left end."""
+    useful: Iterable[str] = ()
+    """Those shown between the ends while they fit, most useful first."""
+    right: Iterable[str] = ()
+    """The actions always at the right end."""
+    only: Iterable[BindingType] = ()
+    """While there are any, these bindings are shown and nothing else."""
+
+
+class _Entries:
+    """The bar's entries for some bindings: one for each action, by its first
+    key, or for all the actions of a `Binding.Group` together."""
+
+    def __init__(self, bindings: Iterable[BindingType]) -> None:
+        self._first: dict[str, Binding] = {}
+        for binding in Binding.make_bindings(bindings):
+            self._first.setdefault(binding.action, binding)
+        self._groups: dict[Binding.Group, list[Binding]] = {}
+        for binding in self._first.values():
+            if binding.group:
+                self._groups.setdefault(binding.group, []).append(binding)
+
+    def named(
+        self, actions: Iterable[str], but: Iterable[list[Binding]] = ()
+    ) -> list[list[Binding]]:
+        """The entries these actions are in, each once, without those in `but`."""
+        found: list[list[Binding]] = []
+        for action in actions:
+            if binding := self._first.get(action):
+                entry = self._groups[binding.group] if binding.group else [binding]
+                if entry not in found and entry not in but:
+                    found.append(entry)
+        return found
+
+    def all(self) -> list[list[Binding]]:
+        return self.named(self._first)
+
+
+class KeysBar(Footer):
+    """A footer with the keys worth pressing now.
+
+    `keys` is called each time the bar is drawn, which is when Textual's own footer
+    is (a tool calls `refresh_bindings` when its answer changes) and when the bar's
+    width changes. A key that is left out still works.
+    """
+
+    def __init__(
+        self,
+        bindings: Iterable[BindingType],
+        keys: Callable[[], BarKeys],
+        *,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(
+            name=name, id=id, classes=classes, compact=True, show_command_palette=False
+        )
+        self._look_entries = _Entries(bindings)
+        self._look_keys = keys
+        self._look_fitted = (0, 0)
+
+    def compose(self) -> ComposeResult:
+        if not self.size.width:
+            return  # not laid out yet: the first resize draws it
+        gap = 3 if self.app.size.width >= _WIDE else 1
+        keys = self._look_keys()
+        if only := _Entries(keys.only).all():
+            yield from self._look_row(only, gap)
+            return
+        left = self._look_entries.named(keys.left)
+        right = self._look_entries.named(keys.right, but=left)
+        room = self.size.width - sum(self._look_width(entry) + gap for entry in left + right)
+        for entry in self._look_entries.named(keys.useful, but=left + right):
+            # No gap after the last one, which every entry so far has counted.
+            if (width := self._look_width(entry)) <= room:
+                left.append(entry)
+                room -= width + gap
+        yield from self._look_row(left, gap)
+        if right:
+            if left or room + gap > 0:  # it takes a column even where none is left
+                yield Static(classes="keys-gap")
+            yield from self._look_row(right, gap)
+
+    def on_resize(self, event: Resize) -> None:
+        # New keys can cause a resize too, of the same width.
+        now = (event.size.width, self.app.size.width)
+        if now != self._look_fitted:
+            self._look_fitted = now
+            self.refresh(recompose=True)
+
+    def _look_row(self, entries: list[list[Binding]], gap: int) -> Iterable[FooterKey]:
+        for number, entry in enumerate(entries, 1):
+            *others, last = entry
+            for binding in others:
+                yield self._look_key(binding, "", self._look_inner_gap(entry))
+            yield self._look_key(last, self._look_label(entry), gap if number < len(entries) else 0)
+
+    def _look_key(self, binding: Binding, label: str, gap: int) -> FooterKey:
+        key = FooterKey(binding.key, self.app.get_key_display(binding), label, binding.action)
+        # Not FooterKey's own parameter, which would take it as markup.
+        key.tooltip = Content(binding.tooltip or binding.description) or None
+        # Here and not in the stylesheet, so that what is drawn is what was measured.
+        key.styles.margin = (0, gap, 0, 0)
+        return key
+
+    def _look_width(self, entry: list[Binding]) -> int:
+        label = self._look_label(entry)
+        keys = sum(cell_len(self.app.get_key_display(binding)) for binding in entry)
+        between = self._look_inner_gap(entry) * (len(entry) - 1)
+        return keys + between + (cell_len(label) + 1 if label else 0)
+
+    @staticmethod
+    def _look_label(entry: list[Binding]) -> str:
+        group = entry[0].group
+        return group.description if group and len(entry) > 1 else entry[0].description
+
+    @staticmethod
+    def _look_inner_gap(entry: list[Binding]) -> int:
+        group = entry[0].group
+        return 0 if group and group.compact else 1
+
+
+class KeyHints(Label):
+    """The line of keys at the foot of a dialog.
+
+    Each hint is its text, which is Textual markup, and the action of the screen
+    that a click on it runs, or an empty string for none:
+
+        KeyHints(("esc: cancel", "cancel"), ("↑/↓: scroll", ""), classes="dim")
+    """
+
+    ALLOW_SELECT = False
+
+    def __init__(
+        self,
+        *hints: tuple[str, str],
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(self._line(hints), name=name, id=id, classes=classes)
+        self.auto_links = False  # or Textual underlines what a click acts on
+
+    def show(self, *hints: tuple[str, str]) -> None:
+        """Replaces the hints. With none, the line stays, empty."""
+        self.update(self._line(hints))
+
+    @staticmethod
+    def _line(hints: tuple[tuple[str, str], ...]) -> Content:
+        parts = []
+        for text, action in hints:
+            part = Content.from_markup(text)
+            if action:
+                part = part.stylize(TextualStyle.from_meta({"@click": f"screen.{action}"}))
+            parts.append(part)
+        return Content("   ").join(parts)
+
+
+class KeysPanel(ModalScreen[None]):
+    """A dialog that lists every binding it is given.
+
+    `groups` has the actions under each heading, and `extra` rows of two texts under
+    each of its own, such as what the mouse does. Bindings in no group come last.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "close", "Close")]
+
+    def __init__(
+        self,
+        bindings: Iterable[BindingType],
+        groups: Mapping[str, Iterable[str]],
+        extra: Mapping[str, Iterable[tuple[str, str]]] | None = None,
+        *,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(name=name, id=id, classes=classes)
+        self._look_bound: dict[str, list[Binding]] = {}
+        for binding in Binding.make_bindings(bindings):
+            self._look_bound.setdefault(binding.action, []).append(binding)
+        self._look_groups = {heading: list(actions) for heading, actions in groups.items()}
+        self._look_extra = {heading: list(rows) for heading, rows in (extra or {}).items()}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog") as dialog:
+            dialog.border_title = "Keys"
+            with VerticalScroll(classes="body"):
+                yield Static(self._look_listing())
+            yield KeyHints(("↑/↓: scroll", ""), ("esc: close", "close"), classes="dim")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def _look_listing(self) -> Table:
+        grouped = {action for actions in self._look_groups.values() for action in actions}
+        parts = [
+            *((heading, self._look_rows(acts)) for heading, acts in self._look_groups.items()),
+            *self._look_extra.items(),
+            ("Other", self._look_rows(a for a in self._look_bound if a not in grouped)),
+        ]
+        table = Table.grid(padding=(0, 2))
+        table.add_column(overflow="fold")
+        table.add_column(overflow="fold")
+        for heading, rows in parts:
+            if not rows:
+                continue
+            if table.row_count:
+                table.add_row()
+            # A part's style, or the line would run on to the column's end.
+            table.add_row(Text.assemble((heading, "bold underline")))
+            for keys, does in rows:
+                # Texts, because a table takes strings as markup.
+                table.add_row(Text(keys, style="bold"), Text(does))
+        return table
+
+    def _look_rows(self, actions: Iterable[str]) -> list[tuple[str, str]]:
+        """Each action's keys, and what they do."""
+        rows = []
+        for action in dict.fromkeys(actions):
+            if bound := self._look_bound.get(action):
+                keys = dict.fromkeys(self.app.get_key_display(binding) for binding in bound)
+                texts = [*(b.tooltip for b in bound), *(b.description for b in bound)]
+                rows.append((", ".join(keys), next(filter(None, texts), "")))
+        return rows
+
+
 class LookApp(App[Result]):
     """Textual's `App` with the shared look. It takes what `App` takes.
 
@@ -188,7 +455,7 @@ class LookApp(App[Result]):
     BRAND: ClassVar[Brand]
 
     # The screen gets the class of the last one it reaches, in each direction.
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (120, "-wide")]  # noqa: RUF012
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (_WIDE, "-wide")]  # noqa: RUF012
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]  # noqa: RUF012
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
