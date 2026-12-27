@@ -27,9 +27,13 @@ from textual.color import Color
 from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.events import Resize
+from textual.geometry import Size
+from textual.layouts.factory import LAYOUT_MAP  # not public: a test guards it
+from textual.layouts.vertical import VerticalLayout
 from textual.screen import ModalScreen
 from textual.style import Style as TextualStyle
 from textual.theme import BUILTIN_THEMES, Theme
+from textual.widget import Widget
 from textual.widgets import Footer, Header, Label, Static
 from textual.widgets._footer import FooterKey  # not public: a test guards it
 
@@ -111,6 +115,7 @@ ModalScreen { align: center middle; }
 ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
 
 .dialog {
+    layout: look-dialog;
     width: 76; max-width: 100%; height: auto; max-height: 90%;
     border: thick $accent; background: $surface; padding: 1 2;
 }
@@ -144,6 +149,39 @@ KeysPanel > .dialog { border-title-style: bold; }
 .form .foot > .hint { margin-left: 0; padding-top: 1; }
 .form .foot Button { margin-left: 1; }
 """
+
+
+class _DialogLayout(VerticalLayout):
+    """Textual's vertical layout, for a box that can hold docked parts alone.
+
+    Textual gives docked parts no room in a box as tall as its content, so a dialog
+    with only a title and hints would be empty (design.md, *The stylesheet*).
+    """
+
+    name = "look-dialog"
+
+    def get_content_height(
+        self, widget: Widget, container: Size, viewport: Size, width: int
+    ) -> int:
+        parts = widget.displayed_children
+        if not parts or not all(part.styles.is_docked for part in parts):
+            return super().get_content_height(widget, container, viewport, width)
+        # The rows each part takes at its edge, and its margin towards the other one.
+        # Parts at the same edge are drawn over each other, so the largest counts.
+        tops, bottoms = [(0, 0)], [(0, 0)]
+        for placement in widget.arrange(Size(width, 0)).placements:
+            styles, height = placement.widget.styles, placement.region.height
+            if styles.dock == "top":
+                tops.append((styles.margin.top + height, styles.margin.bottom))
+            elif styles.dock == "bottom":
+                bottoms.append((height + styles.margin.bottom, styles.margin.top))
+        return max(
+            top + max(below, above) + bottom for top, below in tops for bottom, above in bottoms
+        )
+
+
+# The names a stylesheet's `layout` can have.
+LAYOUT_MAP[_DialogLayout.name] = _DialogLayout
 
 
 @dataclass(frozen=True)
