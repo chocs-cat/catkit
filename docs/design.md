@@ -249,13 +249,15 @@ classes. Renaming one is a breaking change.
 - **A dialog needs no `body`.** It stacks its parts from top to bottom, whatever
   container it is, and is as tall as what it shows: a `title` and key hints, or a `title`
   and a `foot`, are enough.
-- In a form's `foot`, a `hint` takes the room its buttons leave.
+- In a form's `foot`, a `hint` or key hints take the room its buttons leave, and wrap
+  there. With both, they share it.
 - Without a class, the stylesheet only sets the header and the footer, puts the
   accent under the tabs, and places modal screens: in the middle, with their messages
   at the top, because a dialog's keys and buttons are at its foot.
-- A tool's own stylesheet, its `CSS` or a file in `CSS_PATH`, comes after the shared
-  one, so its rule wins over a shared one that is as specific. The shared stylesheet
-  wins over the `DEFAULT_CSS` of any widget or screen.
+- A tool's own stylesheet, the `CSS` or `CSS_PATH` of its app or of a screen, comes after
+  the shared one, so its rule wins over a shared one that is as specific. The shared
+  stylesheet wins over the `DEFAULT_CSS` of any widget or screen, so a screen that
+  changes a shared rule does it in its `CSS`.
 
 ### The header
 
@@ -295,7 +297,8 @@ nor a button for the command palette, whose key, `ctrl+p`, still opens it.
   is Textual markup, so it never holds anything from outside the tool. The class
   `dim` makes the line quieter, for a dialog whose keys aren't its question.
 - Directly in a `dialog`, `KeyHints` stays in view at the bottom by itself. In one
-  that has a `foot`, it goes in the `foot`, beside the buttons.
+  that has a `foot`, it goes in the `foot`, beside the buttons, or in a row of the
+  `foot` that holds them.
 - The three take a `name`, an `id` and `classes` too, by name, as any widget or
   screen does.
 - Any mouse button presses a key or a button, as in Textual (DEC-11).
