@@ -133,8 +133,8 @@ ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
 KeyHints { max-width: 100%; }
 KeyHints.dim { text-style: dim; }
 .dialog > KeyHints { dock: bottom; width: 100%; margin-top: 1; }
-/* Level with the text in the buttons beside it. */
-.foot > KeyHints { margin: 1 0 0 1; }
+/* The room its buttons leave, level with their text. In a row of the foot too. */
+.foot KeyHints { width: 1fr; margin: 1 0 0 1; }
 
 KeysPanel > .dialog { border-title-style: bold; }
 
@@ -148,7 +148,7 @@ KeysPanel > .dialog { border-title-style: bold; }
 .form .note { width: 1fr; height: auto; margin-bottom: 1; color: $text-muted; }
 .form .section { width: 1fr; height: auto; margin-top: 1; text-style: bold; }
 .form .foot { height: auto; padding: 0 1; border-top: solid $panel; }
-.form .foot > .hint { margin-left: 0; padding-top: 1; }
+.form .foot .hint { margin-left: 0; padding-top: 1; }
 .form .foot Button { margin-left: 1; }
 """
 
