@@ -176,8 +176,9 @@ already does (DEC-7).
 - `catkit_py.tui` imports everything it needs at the top, as *Upgrading* asks:
   a screen is still up when an upgrade replaces the files under it.
 - Some of it leans on parts of Textual that aren't public: the footer's key
-  widget, and the names of the header's and footer's parts. Each has a test that
-  fails when Textual changes it, and a tool never needs one itself.
+  widget, and the names of the header's and footer's parts, of the tabs' underline
+  and of what holds a screen's messages. Each has a test that fails when Textual
+  changes it, and a tool never needs one itself.
 
 ### The app and its brand
 
@@ -239,15 +240,23 @@ classes. Renaming one is a breaking change.
 
 - Spacing goes by the terminal's size, which the screen has as classes: `-narrow`,
   `-medium` from 100 columns, `-wide` from 120; `-short`, and `-tall` from 30 rows.
-- A tool's `CSS` comes after the shared stylesheet, so its rule wins over a shared
-  one that is as specific. The shared stylesheet wins over the `DEFAULT_CSS` of
-  any widget or screen.
+- **In a dialog, the `title` and a form's `foot` stay in view** while the `body`
+  scrolls. Anything else under the `body` has to be docked at the bottom, or a long
+  `body` pushes it out of the dialog.
+- In a form's `foot`, a `hint` takes the room its buttons leave.
+- Without a class, the stylesheet only sets the header and the footer, puts the
+  accent under the tabs, and places modal screens: in the middle, with their messages
+  at the top, because a dialog's keys and buttons are at its foot.
+- A tool's own stylesheet, its `CSS` or a file in `CSS_PATH`, comes after the shared
+  one, so its rule wins over a shared one that is as specific. The shared stylesheet
+  wins over the `DEFAULT_CSS` of any widget or screen.
 
 ### The header
 
-`FixedHeader` is one line high whatever is clicked: the brand's glyph in its
-accent, then the app's title. It has no button for the command palette, whose key,
-`ctrl+p`, still opens it.
+`FixedHeader` is Textual's `Header`, one line high whatever is clicked: the glyph of
+the app's brand in its accent, then the title as the app's `format_title` gives it.
+It takes a `name`, an `id` and `classes`, as any widget does, and has neither a clock
+nor a button for the command palette, whose key, `ctrl+p`, still opens it.
 
 ### Keys
 
