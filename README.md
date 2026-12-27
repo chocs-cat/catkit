@@ -84,13 +84,15 @@ in its own accent, and starts in the dark one:
 from textual.app import ComposeResult
 from textual.widgets import Footer, Static
 
-from catkit_py.tui import Brand, LookApp, status
+from catkit_py.tui import Brand, FixedHeader, LookApp, status
 
 
 class MyApp(LookApp[None]):
     BRAND = Brand("mytool", glyph="▲", accent="#c678dd", accent_light="#7a2e91")
+    TITLE = "mytool"
 
     def compose(self) -> ComposeResult:
+        yield FixedHeader()
         yield Static(status("ok", "3 synced"))
         yield Static(status("error", "1 failed"))
         yield Footer()
@@ -99,10 +101,20 @@ class MyApp(LookApp[None]):
 MyApp().run()
 ```
 
+`FixedHeader` is one line with the brand's glyph in the accent, then the app's title.
+It stays one line when clicked, and `ctrl+p` still opens the command palette.
+
 `status` gives a text in the colour of one of five words, `ok`, `warn`, `error`,
 `busy` and `muted`, after a glyph. The colours read well on both themes, and text on
 the screen follows a change of theme by itself. `STYLES` has each colour as a Rich
 style and `GLYPHS` each glyph; in a stylesheet the colours are `$status-ok` and so on.
+
+The app also brings a stylesheet, which a tool uses by giving its widgets classes:
+`dialog` for the box of a modal screen, with a `title` and a `body` that scrolls;
+`form` for settings and editors; and `title-bar`, `divided-left` and `divided-top`. A
+rule as specific in the tool's own `CSS` wins.
+[*The stylesheet*](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md#the-stylesheet)
+in docs/design.md lists every class.
 
 [docs/design.md](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md)
 has what each part promises.
