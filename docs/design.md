@@ -257,7 +257,8 @@ classes. Renaming one is a breaking change.
 - A tool's own stylesheet, the `CSS` or `CSS_PATH` of its app or of a screen, comes after
   the shared one, so its rule wins over a shared one that is as specific. The shared
   stylesheet wins over the `DEFAULT_CSS` of any widget or screen, so a screen that
-  changes a shared rule does it in its `CSS`.
+  changes a shared rule does it in its `CSS`. The name of the screen's class adds less than
+  a CSS class does: `MyScreen .hint` loses to `.form .hint`, and `MyScreen .form .hint` wins.
 
 ### The header
 
