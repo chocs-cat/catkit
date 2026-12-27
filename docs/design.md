@@ -176,9 +176,10 @@ already does (DEC-7).
 - `catkit_py.tui` imports everything it needs at the top, as *Upgrading* asks:
   a screen is still up when an upgrade replaces the files under it.
 - Some of it leans on parts of Textual that aren't public: the footer's key
-  widget, and the names of the header's and footer's parts, of the tabs' underline
-  and of what holds a screen's messages. Each has a test that fails when Textual
-  changes it, and a tool never needs one itself.
+  widget, the table of the layouts a stylesheet can name, and the names of the
+  header's and footer's parts, of the tabs' underline and of what holds a screen's
+  messages. Each has a test that fails when Textual changes it, and a tool never needs
+  one itself.
 
 ### The app and its brand
 
@@ -192,14 +193,16 @@ A tool's app is a `LookApp`, Textual's `App` with the look applied, and names it
 | `accent` | its colour on the dark theme |
 | `accent_light` | the same on the light theme, dark enough to read there |
 
-`LookApp` takes what `App` takes. A tool's app class has many names of its own, so
-the only public ones `LookApp` adds to `App`'s are `BRAND` and those that start
-with `look_`; its private ones start with `_look_`.
+`LookApp` takes what `App` takes, and `look_theme` (*Remembering the theme*). A tool's
+app class has many names of its own, so the only public ones `LookApp` adds to `App`'s
+are `BRAND` and those that start with `look_`; its private ones start with `_look_`.
 
 ### Themes
 
 - An app has two themes, `<name>-dark` and `<name>-light`, and no others: Textual's
-  own are taken off its list (DEC-8). It starts with the dark one.
+  own are taken off its list (DEC-8). It starts with the dark one, unless it is given
+  the light one (*Remembering the theme*). Textual's `toggle_dark` action switches
+  between the two.
 - They are Textual's default dark and light themes with the brand's accent. The
   accent marks the glyph, the footer's keys, dialog borders and the underline of
   tabs; the selected row stays blue. The header and footer have the theme's own
@@ -243,6 +246,9 @@ classes. Renaming one is a breaking change.
 - **In a dialog, the `title` and a form's `foot` stay in view** while the `body`
   scrolls. Anything else under the `body` has to be docked at the bottom, or a long
   `body` pushes it out of the dialog.
+- **A dialog needs no `body`.** It stacks its parts from top to bottom, whatever
+  container it is, and is as tall as what it shows: a `title` and key hints, or a `title`
+  and a `foot`, are enough.
 - In a form's `foot`, a `hint` takes the room its buttons leave.
 - Without a class, the stylesheet only sets the header and the footer, puts the
   accent under the tabs, and places modal screens: in the middle, with their messages
@@ -296,9 +302,18 @@ nor a button for the command palette, whose key, `ctrl+p`, still opens it.
 
 ### Remembering the theme
 
-- The app reports the theme the user picks, and only that, as `dark` or `light`
-  (DEC-12), and starts with the one it is given. catkit-py stores nothing.
-- A value it doesn't know, or none, means dark, and is never an error.
+The tool saves the theme and `LookApp` does the rest. Both use the words `dark` and
+`light` (DEC-12), and catkit-py stores nothing.
+
+- `LookApp(look_theme=…)` is the theme to start with, given by name. `light` is the
+  light one. Anything else, `None` included, means dark and is never an error, so a tool
+  can pass on what its config holds. An app that starts light is the same as one switched
+  to light.
+- `look_theme_picked(theme)` is a method that does nothing until a tool overrides it, to
+  save the word. It is called once for each theme the user picks, in the command palette
+  or with `toggle_dark`, after the app has changed to it. The theme that is already on
+  counts when it is picked.
+- Nothing else is reported: neither the start, nor a theme the tool sets itself.
 
 ### What each tool brings
 
