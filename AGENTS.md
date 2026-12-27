@@ -38,6 +38,8 @@ unrelated project. The Go tools don't use it.
 
 - **No runtime dependencies.** Each one would become another resource in every
   tool's Homebrew formula.
+- **Only `catkit_py.tui` uses Textual,** which the tools install themselves
+  (DEC-7). Nothing else here imports that module, Textual or Rich.
 - **Only code that at least two tools use.** What one tool needs stays in that
   tool.
 - **Nothing here names a tool.** What differs between tools (command, package,
