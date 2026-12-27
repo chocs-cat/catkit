@@ -49,7 +49,7 @@ jobs:
           fi
 
   check:
-    name: check (py${{ matrix.python }})
+    name: check (py${{ matrix.python }}${{ matrix.textual && format(', textual {0}', matrix.textual) }})
     needs: changes
     # A job skipped by its `if:` reports success, which lets a docs-only pull
     # request merge. Anything but an explicit `false` runs it, so a failed
@@ -62,20 +62,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python: "3.11"}
           - {python: "3.14"}
+          # The lowest Textual that catkit_py.tui supports, whatever uv.lock has.
+          - {python: "3.11", textual: "8.2.8"}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
+      - name: Replace the locked Textual with the lowest supported one
+        if: matrix.textual
+        run: |
+          uv pip install --python .venv "textual==${{ matrix.textual }}"
+          # Or `uv run`, in `make check`, puts the locked one back.
+          echo "UV_NO_SYNC=1" >> "$GITHUB_ENV"
       - run: make check
+      - name: Check which Textual that was
+        if: matrix.textual
+        run: |
+          uv run python -c 'import sys, textual; sys.exit(textual.__version__ != sys.argv[1])' \
+            "${{ matrix.textual }}"
 
   package:
     # Installs the built wheel and sdist and imports the package from each,
     # which catches packaging mistakes the tests, run from the source tree,
-    # can't see.
+    # can't see. Only catkit_py.tui needs Textual, which the package doesn't
+    # install.
     name: package
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -94,7 +107,13 @@ jobs:
             uv venv -q --python 3.14 "$env"
             uv pip install -q --python "$env" "$dist"
             "$env/bin/python" -c 'import catkit_py.notice, catkit_py.selfupgrade'
+            if "$env/bin/python" -c 'import textual' 2>/dev/null; then
+              echo "the package installed Textual" >&2
+              exit 1
+            fi
             "$env/bin/python" -c 'from importlib import resources; assert resources.files("catkit_py").joinpath("py.typed").is_file()'
+            uv pip install -q --python "$env" 'textual>=8.2.8,<9'
+            "$env/bin/python" -c 'import catkit_py.tui'
           done
 
   ok:

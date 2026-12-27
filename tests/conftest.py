@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import urllib.request
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,11 @@ from tests.installs import MIXED, NEW, OLD, SAME, Machine, formula, sdist
 # What the stubs, and lines run in a shell, are made of. Not /usr/bin itself,
 # which can have a real pipx.
 PROGRAMS = ("basename", "cat", "chmod", "env", "mkdir", "rm", "sh", "sleep")
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    # One of CI's jobs is there to run on the lowest supported one.
+    terminalreporter.write_line(f"Tested on Textual {metadata.version('textual')}")
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +40,7 @@ def _sealed(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monkey
     monkeypatch.setenv("HOME", str(top / "home"))
     monkeypatch.setenv("PATH", str(top / "programs"))
     monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.delenv("NO_COLOR", raising=False)  # Textual would draw in greys
 
     # For the programs the tests start: nothing listens there.
     for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):

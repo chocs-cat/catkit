@@ -52,5 +52,6 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PT", "C4", "PERF", "PTH"
 dev = [
     "pytest>=9.1.1",
     "ruff>=0.16.9",
+    "textual>=8.2.8,<9",
     "ty==1.5.0",
 ]

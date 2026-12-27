@@ -1,0 +1,144 @@
+"""The look the tools' full-screen interfaces share.
+
+A tool bases its Textual app on `LookApp` and names its `Brand`:
+
+    class MyApp(LookApp[None]):
+        BRAND = Brand("mytool", glyph="▲", accent="#c678dd", accent_light="#7a2e91")
+
+This is the only module here that uses Textual, which catkit-py doesn't install:
+the tool requires it, within `>=8.2.8,<9` (DEC-7).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any, ClassVar, TypeVar
+
+from rich.color import Color as RichColor
+from rich.style import Style
+from rich.terminal_theme import TerminalTheme
+from rich.text import Text
+from textual.app import App
+from textual.color import Color
+from textual.theme import BUILTIN_THEMES, Theme
+
+__all__ = ["GLYPHS", "STYLES", "Brand", "LookApp", "status"]
+
+Result = TypeVar("Result")
+
+GLYPHS: Mapping[str, str] = {"ok": "✓", "warn": "!", "error": "✗", "busy": "◐", "muted": "○"}
+"""Each status's glyph, one column wide."""
+
+# The terminal's own colours, because Textual draws those in the shades of the
+# theme that is on: text already on the screen follows it (DEC-10). As styles,
+# not names: Textual takes the string "green" for CSS's green.
+STYLES: Mapping[str, Style] = {
+    "ok": Style(color="green"),
+    "warn": Style(color="yellow"),
+    "error": Style(color="red"),
+    "busy": Style(color="blue"),
+    "muted": Style(color="bright_black"),
+}
+"""Each status's colour, for a whole Rich text or a part of one."""
+
+# Their shades. Textual's $success, $warning and $error don't all read well as
+# text, on the light theme above all.
+_DARK = {
+    "ok": "#4ebf71",
+    "warn": "#e8c24a",
+    "error": "#ee6a85",
+    "busy": "#56a5e2",
+    "muted": "#8f8f8f",
+}
+_LIGHT = {
+    "ok": "#1c6b35",
+    "warn": "#725a00",
+    "error": "#a3223f",
+    "busy": "#00538a",
+    "muted": "#5c5c5c",
+}
+
+# How much of the text colour the header's and footer's background has (DEC-9).
+_BAR_TINT = 0.04
+
+
+@dataclass(frozen=True)
+class Brand:
+    """What makes a tool's interface its own."""
+
+    name: str
+    """Starts its themes' names: `<name>-dark` and `<name>-light`."""
+    glyph: str
+    """The character before its name in the header."""
+    accent: str
+    """Its colour on the dark theme, such as `#c678dd`."""
+    accent_light: str
+    """The same on the light theme, dark enough to read there."""
+
+
+def status(word: str, text: str = "", glyph: str = "") -> Text:
+    """The status's glyph, or `glyph`, and then `text`, in the status's colour."""
+    mark = glyph or GLYPHS[word]
+    return Text(f"{mark} {text}" if text else mark, style=STYLES[word])
+
+
+def _theme(base: Theme, name: str, accent: str, shades: Mapping[str, str]) -> Theme:
+    """One of Textual's themes with a brand's accent, quiet bars and the statuses."""
+    colors = base.to_color_system().generate()
+    bar = Color.parse(colors["background"]).blend(Color.parse(colors["foreground"]), _BAR_TINT)
+    return replace(
+        base,
+        name=name,
+        accent=accent,
+        variables={
+            **base.variables,
+            "footer-background": bar.hex,
+            # Textual's light theme has a colour of its own for these.
+            "footer-key-foreground": accent,
+            **{f"status-{word}": shade for word, shade in shades.items()},
+        },
+    )
+
+
+def _terminal(base: TerminalTheme, shades: Mapping[str, str]) -> TerminalTheme:
+    """`base` with the statuses' shades for the colours in `STYLES`."""
+    colors: list[tuple[int, int, int]] = [base.ansi_colors[number] for number in range(16)]
+    for word, shade in shades.items():
+        color = STYLES[word].color
+        assert color
+        assert color.number is not None
+        colors[color.number] = RichColor.parse(shade).get_truecolor()
+    return TerminalTheme(base.background_color, base.foreground_color, colors[:8], colors[8:])
+
+
+class LookApp(App[Result]):
+    """Textual's `App` with the shared look. It takes what `App` takes.
+
+    It offers its brand's dark and light theme and no others, and starts in the
+    dark one (DEC-8).
+    """
+
+    BRAND: ClassVar[Brand]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        brand = self.BRAND
+        dark, light = (
+            _theme(BUILTIN_THEMES[f"textual-{kind}"], f"{brand.name}-{kind}", accent, shades)
+            for kind, accent, shades in (
+                ("dark", brand.accent, _DARK),
+                ("light", brand.accent_light, _LIGHT),
+            )
+        )
+        # Before App's own start, which would go by $TEXTUAL_THEME.
+        self.set_reactive(App.theme, dark.name)
+        super().__init__(*args, **kwargs)
+        for name in self.available_themes:
+            self.unregister_theme(name)
+        self.register_theme(dark)
+        self.register_theme(light)
+        self.ansi_theme_dark = _terminal(self.ansi_theme_dark, _DARK)
+        self.ansi_theme_light = _terminal(self.ansi_theme_light, _LIGHT)
+        # App read them before it had these themes, and a tool's stylesheet is
+        # parsed with them.
+        self.stylesheet.set_variables(self.get_css_variables())

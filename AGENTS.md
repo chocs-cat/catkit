@@ -27,9 +27,10 @@ unrelated project. The Go tools don't use it.
   *Releases*.
 - CI must pass before a merge; don't bypass a failing required check (no
   `gh pr merge --admin`).
-- CI runs `make check` on Linux with Python 3.11 and 3.14, and installs the
-  built package; change the matrix in `[repokit.ci]` in
-  `.agents/repokit.toml`, and keep it small: a job needs a reason there.
+- CI runs `make check` on Linux with Python 3.11, on the lowest supported
+  Textual, and with 3.14, and installs the built package; change the matrix in
+  `[repokit.ci]` in `.agents/repokit.toml`, and keep it small: a job needs a
+  reason there.
 - Keep README.md in step with any behavior change, in the same pull request. To
   write, check or update README.md, use repokit's readme skill
   (`repokit:readme`).
