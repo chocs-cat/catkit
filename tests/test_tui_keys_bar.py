@@ -161,6 +161,13 @@ def test_wide_characters_are_measured_as_they_are_drawn():
     drive(Tool(left=["open"], useful=["rename"], right=["keys"]), steps, size=(28, 24))
 
 
+def test_a_right_end_alone_can_fill_the_bar():
+    async def steps(pilot: Pilot[Any]) -> None:
+        await wait_for(pilot, lambda: line(pilot) == "? Keys q Quit")
+
+    drive(Tool(right=RIGHT), steps, size=(13, 24))
+
+
 @pytest.mark.parametrize("how", ["refresh", "focus"])
 def test_the_bar_asks_again_when_textuals_footer_is_drawn_again(how: str):
     async def steps(pilot: Pilot[Any]) -> None:

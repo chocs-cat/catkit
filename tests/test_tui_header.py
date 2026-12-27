@@ -14,9 +14,10 @@ from textual.geometry import Region
 from textual.pilot import Pilot
 from textual.widget import Widget
 from textual.widgets import Footer, Header, Static
+from textual.widgets._footer import FooterKey
 
-from catkit_py.tui import FixedHeader, LookApp
-from tests.test_tui import Plume, Quartz, drawn, drive, hexed, switch
+from catkit_py.tui import FixedHeader, KeysBar, KeysPanel, LookApp
+from tests.test_tui import Plume, Quartz, drawn, drive, hexed, switch, wait_for
 
 
 class Headed(LookApp[None]):
@@ -137,6 +138,10 @@ def test_textuals_own_header_keeps_its_parts():
     drive(Theirs(), steps)
 
 
+def bar_keys(app: App[Any]) -> list[str]:
+    return [key.description for key in app.query_one(KeysBar).query(FooterKey)]
+
+
 def test_the_readmes_example_runs(monkeypatch: pytest.MonkeyPatch):
     readme = (Path(__file__).parents[1] / "README.md").read_text()
     (example,) = [
@@ -149,7 +154,14 @@ def test_the_readmes_example_runs(monkeypatch: pytest.MonkeyPatch):
     async def steps(pilot: Pilot[Any]) -> None:
         app = pilot.app
         assert line(app).strip() == "▲ mytool"
-        drawn(app.query(Static).last(), "✗ 1 failed")
+        failed = app.query_one("#failed", Static)
+        drawn(failed, "✗ 1 failed")
+        await wait_for(pilot, lambda: bar_keys(app) == ["Retry", "Keys", "Quit"])
+        await pilot.press("r")
+        await wait_for(pilot, lambda: bar_keys(app) == ["Keys", "Quit"])
+        drawn(failed, "✓ 1 retried")
+        await pilot.press("question_mark")
+        await wait_for(pilot, lambda: isinstance(app.screen, KeysPanel))
         ran.append(app)
 
     monkeypatch.setattr(LookApp, "run", lambda app: drive(app, steps))

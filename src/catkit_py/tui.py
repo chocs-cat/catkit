@@ -18,13 +18,16 @@ from typing import Any, ClassVar, TypeVar
 from rich.cells import cell_len
 from rich.color import Color as RichColor
 from rich.style import Style
+from rich.table import Table
 from rich.terminal_theme import TerminalTheme
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.color import Color
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.events import Resize
+from textual.screen import ModalScreen
 from textual.style import Style as TextualStyle
 from textual.theme import BUILTIN_THEMES, Theme
 from textual.widgets import Footer, Header, Label, Static
@@ -38,6 +41,7 @@ __all__ = [
     "FixedHeader",
     "KeyHints",
     "KeysBar",
+    "KeysPanel",
     "LookApp",
     "status",
 ]
@@ -99,7 +103,6 @@ Footer { height: 3; padding: 1 0; }
 .-wide Footer > FooterKey { margin-right: 2; }
 
 KeysBar > .keys-gap { width: 1fr; min-width: 1; height: 1; }
-KeysBar > .keys-gap.-alone { min-width: 0; }
 
 /* The bar alone: its default colour is also the selected row's (DEC-9). */
 Underline > .underline--bar { color: $accent; }
@@ -125,6 +128,8 @@ KeyHints.dim { text-style: dim; }
 .dialog > KeyHints { dock: bottom; width: 100%; margin-top: 1; }
 /* Level with the text in the buttons beside it. */
 .foot > KeyHints { margin: 1 0 0 1; }
+
+KeysPanel > .dialog { border-title-style: bold; }
 
 .divided-left { border-left: solid $panel; padding: 0 1; }
 .divided-top { border-top: solid $panel; padding: 0 1; }
@@ -292,7 +297,8 @@ class KeysBar(Footer):
                 room -= width + gap
         yield from self._look_row(left, gap)
         if right:
-            yield Static(classes="keys-gap" if left else "keys-gap -alone")
+            if left or room + gap > 0:  # it takes a column even where none is left
+                yield Static(classes="keys-gap")
             yield from self._look_row(right, gap)
 
     def on_resize(self, event: Resize) -> None:
@@ -368,6 +374,75 @@ class KeyHints(Label):
                 part = part.stylize(TextualStyle.from_meta({"@click": f"screen.{action}"}))
             parts.append(part)
         return Content("   ").join(parts)
+
+
+class KeysPanel(ModalScreen[None]):
+    """A dialog that lists every binding it is given.
+
+    `groups` has the actions under each heading, and `extra` rows of two texts under
+    each of its own, such as what the mouse does. Bindings in no group come last.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "close", "Close")]
+
+    def __init__(
+        self,
+        bindings: Iterable[BindingType],
+        groups: Mapping[str, Iterable[str]],
+        extra: Mapping[str, Iterable[tuple[str, str]]] | None = None,
+        *,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(name=name, id=id, classes=classes)
+        self._look_bound: dict[str, list[Binding]] = {}
+        for binding in Binding.make_bindings(bindings):
+            self._look_bound.setdefault(binding.action, []).append(binding)
+        self._look_groups = {heading: list(actions) for heading, actions in groups.items()}
+        self._look_extra = {heading: list(rows) for heading, rows in (extra or {}).items()}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog") as dialog:
+            dialog.border_title = "Keys"
+            with VerticalScroll(classes="body"):
+                yield Static(self._look_listing())
+            yield KeyHints(("↑/↓: scroll", ""), ("esc: close", "close"), classes="dim")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def _look_listing(self) -> Table:
+        grouped = {action for actions in self._look_groups.values() for action in actions}
+        parts = [
+            *((heading, self._look_rows(acts)) for heading, acts in self._look_groups.items()),
+            *self._look_extra.items(),
+            ("Other", self._look_rows(a for a in self._look_bound if a not in grouped)),
+        ]
+        table = Table.grid(padding=(0, 2))
+        table.add_column(overflow="fold")
+        table.add_column(overflow="fold")
+        for heading, rows in parts:
+            if not rows:
+                continue
+            if table.row_count:
+                table.add_row()
+            # A part's style, or the line would run on to the column's end.
+            table.add_row(Text.assemble((heading, "bold underline")))
+            for keys, does in rows:
+                # Texts, because a table takes strings as markup.
+                table.add_row(Text(keys, style="bold"), Text(does))
+        return table
+
+    def _look_rows(self, actions: Iterable[str]) -> list[tuple[str, str]]:
+        """Each action's keys, and what they do."""
+        rows = []
+        for action in dict.fromkeys(actions):
+            if bound := self._look_bound.get(action):
+                keys = dict.fromkeys(self.app.get_key_display(binding) for binding in bound)
+                texts = [*(b.tooltip for b in bound), *(b.description for b in bound)]
+                rows.append((", ".join(keys), next(filter(None, texts), "")))
+        return rows
 
 
 class LookApp(App[Result]):

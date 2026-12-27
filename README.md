@@ -82,20 +82,38 @@ in its own accent, and starts in the dark one:
 
 ```python
 from textual.app import ComposeResult
-from textual.widgets import Footer, Static
+from textual.widgets import Static
 
-from catkit_py.tui import Brand, FixedHeader, LookApp, status
+from catkit_py.tui import BarKeys, Brand, FixedHeader, KeysBar, KeysPanel, LookApp, status
 
 
 class MyApp(LookApp[None]):
     BRAND = Brand("mytool", glyph="▲", accent="#c678dd", accent_light="#7a2e91")
     TITLE = "mytool"
+    BINDINGS = [
+        ("r", "retry", "Retry"),
+        ("question_mark", "keys", "Keys"),
+        ("q", "quit", "Quit"),
+    ]
+    failed = 1
 
     def compose(self) -> ComposeResult:
         yield FixedHeader()
         yield Static(status("ok", "3 synced"))
-        yield Static(status("error", "1 failed"))
-        yield Footer()
+        yield Static(status("error", "1 failed"), id="failed")
+        yield KeysBar(self.BINDINGS, self.bar_keys)
+
+    def bar_keys(self) -> BarKeys:
+        useful = ["retry"] if self.failed else []
+        return BarKeys(useful=useful, right=["keys", "quit"])
+
+    def action_retry(self) -> None:
+        self.failed = 0
+        self.query_one("#failed", Static).update(status("ok", "1 retried"))
+        self.refresh_bindings()  # draws the bar again
+
+    def action_keys(self) -> None:
+        self.push_screen(KeysPanel(self.BINDINGS, {"Sync": ["retry"], "App": ["keys", "quit"]}))
 
 
 MyApp().run()
@@ -108,6 +126,19 @@ It stays one line when clicked, and `ctrl+p` still opens the command palette.
 `busy` and `muted`, after a glyph. The colours read well on both themes, and text on
 the screen follows a change of theme by itself. `STYLES` has each colour as a Rich
 style and `GLYPHS` each glyph; in a stylesheet the colours are `$status-ok` and so on.
+
+`KeysBar` is a footer with only the keys worth pressing now. It asks the tool each time
+it is drawn: the actions in `left` and `right` are always there, and those in `useful`,
+most useful first, while they fit. While `only` has bindings, it shows just those.
+`KeysPanel` is a dialog with every key, under the headings it is given; a binding in none
+of them comes last.
+
+`KeyHints` is the line of keys at the foot of a dialog. Each hint is a text and the
+screen's action that a click on it runs, or an empty string for none:
+
+```python
+KeyHints(("[b]y[/b] close", "answer(True)"), ("[b]n[/b] cancel", "answer(False)"))
+```
 
 The app also brings a stylesheet, which a tool uses by giving its widgets classes:
 `dialog` for the box of a modal screen, with a `title` and a `body` that scrolls;
