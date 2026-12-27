@@ -272,8 +272,6 @@ accent, then the app's title. It has no button for the command palette, whose ke
 
 ### Remembering the theme
 
-Not in 0.2; it comes in a later release.
-
 - The app reports the theme the user picks, and only that, as `dark` or `light`
   (DEC-12), and starts with the one it is given. catkit-py stores nothing.
 - A value it doesn't know, or none, means dark, and is never an error.
