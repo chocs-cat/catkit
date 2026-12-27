@@ -62,6 +62,50 @@ _LIGHT = {
 # How much of the text colour the header's and footer's background has (DEC-9).
 _BAR_TINT = 0.04
 
+_STYLESHEET = """
+Header, .title-bar { background: $footer-background; }
+.title-bar { height: 1; width: 1fr; padding: 0 1; text-style: bold; }
+
+Footer { height: 3; padding: 1 0; }
+.-medium Footer { padding: 1 2; }
+.-wide Footer { padding: 1 3; }
+.-short Footer { height: 1; padding: 0; }
+.-short.-medium Footer { padding: 0 2; }
+.-short.-wide Footer { padding: 0 3; }
+/* Not the keys of a group, which Textual keeps together. */
+.-wide Footer > FooterKey { margin-right: 2; }
+
+/* The bar alone: its default colour is also the selected row's (DEC-9). */
+Underline > .underline--bar { color: $accent; }
+
+ModalScreen { align: center middle; }
+ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
+
+.dialog {
+    width: 76; max-width: 100%; height: auto; max-height: 90%;
+    border: thick $accent; background: $surface; padding: 1 2;
+}
+.dialog.wide { width: 90%; max-width: 120; }
+.dialog .title { width: 100%; height: auto; margin-bottom: 1; }
+.dialog .body { height: auto; max-height: 100%; overflow-x: hidden; overflow-y: auto; }
+/* Docked, they stay in view, and the body gets the height they leave. */
+.dialog > .title { dock: top; }
+.dialog > .foot { dock: bottom; }
+
+.divided-left { border-left: solid $panel; padding: 0 1; }
+.divided-top { border-top: solid $panel; padding: 0 1; }
+
+.form .row { height: auto; margin-top: 1; }
+.form .field { width: 18; height: auto; padding-top: 1; }
+.form .row > Input, .form .row > TextArea { width: 1fr; }
+.form .hint { width: 1fr; height: auto; margin-left: 18; color: $text-muted; }
+.form .note { width: 1fr; height: auto; margin-bottom: 1; color: $text-muted; }
+.form .section { width: 1fr; height: auto; margin-top: 1; text-style: bold; }
+.form .foot { height: auto; padding: 0 1; border-top: solid $panel; }
+.form .foot > .hint { margin-left: 0; padding-top: 1; }
+.form .foot Button { margin-left: 1; }
+"""
+
 
 @dataclass(frozen=True)
 class Brand:
@@ -121,6 +165,10 @@ class LookApp(App[Result]):
 
     BRAND: ClassVar[Brand]
 
+    # The screen gets the class of the last one it reaches, in each direction.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (120, "-wide")]  # noqa: RUF012
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]  # noqa: RUF012
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         brand = self.BRAND
         dark, light = (
@@ -142,3 +190,7 @@ class LookApp(App[Result]):
         # App read them before it had these themes, and a tool's stylesheet is
         # parsed with them.
         self.stylesheet.set_variables(self.get_css_variables())
+        # A source of its own, added before the tool's CSS_PATH and CSS are read:
+        # of two rules as specific, the later one wins. As DEFAULT_CSS it would
+        # lose to Textual's.
+        self.stylesheet.add_source(_STYLESHEET, read_from=(__file__, "_STYLESHEET"))

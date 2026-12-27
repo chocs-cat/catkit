@@ -48,9 +48,11 @@ class Quartz(Look):
 BOTH = pytest.mark.parametrize("tool", [Plume, Quartz])
 
 
-def drive(app: App[Any], steps: Callable[[Pilot[Any]], Awaitable[None]]) -> None:
+def drive(app: App[Any], steps: Callable[[Pilot[Any]], Awaitable[None]], **how: Any) -> None:
+    """Runs the app and takes the steps. `how` is for `run_test`, such as a `size`."""
+
     async def run() -> None:
-        async with app.run_test() as pilot:
+        async with app.run_test(**how) as pilot:
             await pilot.pause()
             await steps(pilot)
 
@@ -64,7 +66,7 @@ async def switch(pilot: Pilot[Any], theme: str) -> None:
 
 def drawn(widget: Widget, text: str) -> tuple[str, str]:
     """The colour of `text`, and the one behind it, as the terminal gets them."""
-    for strip in widget.render_lines(Region(0, 0, *widget.size)):
+    for strip in widget.render_lines(Region(0, 0, *widget.outer_size)):
         at = strip.text.find(text)
         if at >= 0:
             styles = {s.style for s in strip.crop(at, at + len(text)) if s.text.strip()}
