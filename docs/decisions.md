@@ -77,3 +77,57 @@ turned down: each tool would need an entry point for it, and its own way to
 pass on a relative state folder. Added 2026-12-26.
 
 *Where:* design.md, *Noticing releases*.
+
+## DEC-7: catkit-py uses Textual without requiring it (2026-12)
+
+Only `catkit_py.tui` imports Textual, and catkit-py doesn't declare it: the tools
+that use the module already install it. Requiring it was turned down: every tool's
+Homebrew formula would list it, those without screens too. The price is that no
+installer checks a tool's Textual version against the one catkit-py needs, so the
+range is documented and tested instead. Added 2026-12-27.
+
+*Where:* design.md, *Textual*; AGENTS.md, *Rules*.
+
+## DEC-8: Each tool has two themes and no others (2026-12)
+
+An app offers its own dark and light theme, and Textual's are taken off the list.
+Leaving Textual's in was turned down: the look, the status colours above all, is
+only checked on these two. Added 2026-12-27.
+
+*Where:* design.md, *Themes*.
+
+## DEC-9: The accent marks, and the bars stay quiet (2026-12)
+
+The accent colours the header's glyph, the footer's keys, dialog borders and the
+underline of tabs. The selected row stays blue in every tool. The header and footer
+have the theme's background with 4% of its text colour mixed in. The exact
+background was turned down after comparing screenshots: a footer under a pane of
+almost the same colour runs into it. Added 2026-12-27.
+
+*Where:* design.md, *Themes*.
+
+## DEC-10: Five status words, and a tool picks its own glyph (2026-12)
+
+The statuses are ok, warn, error, busy and muted. A tool with more states maps
+several to one word and tells them apart by glyph, never by a colour of its own. A
+sixth word was turned down: it needs one more colour that reads well on both themes
+and looks like none of the others or the accents. Added 2026-12-27.
+
+*Where:* design.md, *Statuses*.
+
+## DEC-11: Any mouse button presses a key or a button (2026-12)
+
+The shared look leaves clicks as Textual has them. Taking only the left button was
+turned down, though terminals use the others to paste or to open a menu, and such a
+click can press something: it means replacing Textual's internal classes, which can
+break every tool at once when Textual changes. Added 2026-12-27.
+
+*Where:* design.md, *Keys*.
+
+## DEC-12: A picked theme is saved as `dark` or `light` (2026-12)
+
+Tools save one of these two words in their own config. The theme's full name was
+turned down: it is harder to type by hand, and the names could then never change.
+Added 2026-12-27.
+
+*Where:* design.md, *Remembering the theme*.

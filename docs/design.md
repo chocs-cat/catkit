@@ -5,8 +5,8 @@ When two or more of them need the same thing, it is written and tested once
 here, and each project uses it from the `catkit-py` package this repository
 publishes. Code that only one project needs stays in that project.
 
-Upgrading and release notices, below, are the first shared piece, not the
-whole purpose. Other shared code gets its own section here as it is added.
+Each piece of shared code has its own section below, and gets one before it is
+built.
 
 This document says what catkit-py promises the projects that use it: the
 contracts other code, stored data and users rely on, and the choices that had
@@ -24,6 +24,16 @@ and its tests record them. Settled questions are in
   - [Restarting](#restarting)
   - [Noticing releases](#noticing-releases)
   - [What stays in the tools](#what-stays-in-the-tools)
+- [The shared look](#the-shared-look)
+  - [Textual](#textual)
+  - [The app and its brand](#the-app-and-its-brand)
+  - [Themes](#themes)
+  - [Statuses](#statuses)
+  - [The stylesheet](#the-stylesheet)
+  - [The header](#the-header)
+  - [Keys](#keys)
+  - [Remembering the theme](#remembering-the-theme)
+  - [What each tool brings](#what-each-tool-brings)
 
 ## Upgrading and release notices
 
@@ -144,3 +154,130 @@ a day for each install and remembers what it found. Each method takes the
 All output wording and exit codes, the setting that turns looking off, whether
 a run is interactive, where state is kept, the screens, and what a tool does
 with its plugins after an upgrade.
+
+## The shared look
+
+`catkit_py.tui` makes the tools' full-screen interfaces look like siblings: the
+same base, each with its own accent, and an improvement made here reaches all of
+them. A tool imports every name below from `catkit_py.tui` itself; how the module
+is divided is not part of the contract.
+
+### Textual
+
+The interfaces are built with [Textual](https://textual.textualize.io).
+`catkit_py.tui` uses it and catkit-py doesn't require it: a tool with screens
+already does (DEC-7).
+
+- The supported range is `textual>=8.2.8,<9`. A tool's own requirement stays
+  within it. The tests run on the lowest release in it and on the one the lock
+  file has.
+- **Nothing else in catkit-py imports `catkit_py.tui`, Textual or Rich,** or
+  upgrades and release notices would break in a tool without screens.
+- `catkit_py.tui` imports everything it needs at the top, as *Upgrading* asks:
+  a screen is still up when an upgrade replaces the files under it.
+- Some of it leans on parts of Textual that aren't public: the footer's key
+  widget, and the names of the header's and footer's parts. Each has a test that
+  fails when Textual changes it, and a tool never needs one itself.
+
+### The app and its brand
+
+A tool's app is a `LookApp`, Textual's `App` with the look applied, and names its
+`Brand` in the class attribute `BRAND`:
+
+| Field | What it is |
+|---|---|
+| `name` | starts its themes' names |
+| `glyph` | the character before its name in the header |
+| `accent` | its colour on the dark theme |
+| `accent_light` | the same on the light theme, dark enough to read there |
+
+`LookApp` takes what `App` takes. A tool's app class has many names of its own, so
+the only public ones `LookApp` adds to `App`'s are `BRAND` and those that start
+with `look_`; its private ones start with `_look_`.
+
+### Themes
+
+- An app has two themes, `<name>-dark` and `<name>-light`, and no others: Textual's
+  own are taken off its list (DEC-8). It starts with the dark one.
+- They are Textual's default dark and light themes with the brand's accent. The
+  accent marks the glyph, the footer's keys, dialog borders and the underline of
+  tabs; the selected row stays blue. The header and footer have the theme's own
+  background with a little of its text colour mixed in (DEC-9).
+
+### Statuses
+
+A status is one of five words, `ok`, `warn`, `error`, `busy` and `muted`, each
+with a glyph one column wide and a colour of its own in each theme (DEC-10).
+
+- `status(word, text, glyph)` is a Rich text: the glyph, then the text, in the
+  status's colour. Without `text` it is the glyph alone. `glyph` replaces the
+  word's own, for a tool with more states than there are words.
+- `STYLES[word]` is the colour alone, a Rich style that works on a whole text or a
+  part of one; `GLYPHS[word]` is the glyph. In a stylesheet the colour is
+  `$status-<word>`.
+- **Text follows the theme by itself.** When the theme changes, what is on the
+  screen changes colour, lines already in a log included, and the tool redraws
+  nothing. The styles are the terminal's own green, yellow, red, blue and bright
+  black, whose shades each theme sets, so other text in those colours gets the
+  same shades.
+- The status colours can be read as text, at a contrast of at least 4.5 to 1 on
+  either theme's background, surface and bars.
+
+### The stylesheet
+
+`LookApp` brings a stylesheet, which a tool uses by giving its widgets these
+classes. Renaming one is a breaking change.
+
+| Class | What it is for |
+|---|---|
+| `title-bar` | the line at the top of a screen that has no header |
+| `dialog`, with `wide` | the box of a modal screen; in it, `title`, and `body` for what scrolls when it is too tall |
+| `form` | settings and editors; in it, `row`, `field` (a row's label), `hint`, `note`, `section` and `foot` |
+| `divided-left`, `divided-top` | a pane with a line between it and its neighbour |
+
+- Spacing goes by the terminal's size, which the screen has as classes: `-narrow`,
+  `-medium` from 100 columns, `-wide` from 120; `-short`, and `-tall` from 30 rows.
+- A tool's `CSS` comes after the shared stylesheet, so its rule wins over a shared
+  one that is as specific. The shared stylesheet wins over the `DEFAULT_CSS` of
+  any widget or screen.
+
+### The header
+
+`FixedHeader` is one line high whatever is clicked: the brand's glyph in its
+accent, then the app's title. It has no button for the command palette, whose key,
+`ctrl+p`, still opens it.
+
+### Keys
+
+- `KeysBar(bindings, keys)` is a footer that shows the keys worth pressing now.
+  `keys` is called each time it is drawn and returns a `BarKeys`: the actions
+  always at the `left` and `right` ends, and between them the `useful` ones, most
+  useful first, as far as they fit. When it has bindings in `only`, the bar shows
+  those and nothing else.
+- `KeysPanel(bindings, groups, extra)` is a dialog that lists every binding it is
+  given, under the headings `groups` puts their actions in, then the rows in
+  `extra`, such as what the mouse does. It leaves none out: one in no group
+  comes last.
+- In both, a key's short label is its binding's description and its line in the
+  panel is the tooltip. In the bar, bindings that share a Textual
+  `Binding.Group` have one entry, with the group's description, and naming one of
+  their actions shows them all.
+- The bar only shows keys. Whether one works is up to the app's bindings, and a
+  key the bar leaves out still does.
+- `KeyHints(*hints)` is the line of keys at the foot of a dialog. A hint is its
+  text and the action of the screen that a click runs, or an empty string for
+  none. `show(*hints)` replaces them. The text is Textual markup, so it never
+  holds anything from outside the tool.
+- Any mouse button presses a key or a button, as in Textual (DEC-11).
+
+### Remembering the theme
+
+- The app reports the theme the user picks, and only that, as `dark` or `light`
+  (DEC-12), and starts with the one it is given. catkit-py stores nothing.
+- A value it doesn't know, or none, means dark, and is never an error.
+
+### What each tool brings
+
+Its brand; which of its states is which status; its bindings, their groups, and
+which are useful now; its own screens and their styles; and where the picked theme
+is saved.
