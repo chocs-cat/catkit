@@ -220,6 +220,8 @@ with a glyph one column wide and a colour of its own in each theme (DEC-10).
   nothing. The styles are the terminal's own green, yellow, red, blue and bright
   black, whose shades each theme sets, so other text in those colours gets the
   same shades.
+- An app started with Textual's `ansi_color=True` leaves those five colours to the
+  terminal, so there the styles have the terminal's shades, not the theme's.
 - The status colours can be read as text, at a contrast of at least 4.5 to 1 on
   either theme's background, surface and bars.
 
