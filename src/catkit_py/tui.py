@@ -21,9 +21,11 @@ from rich.terminal_theme import TerminalTheme
 from rich.text import Text
 from textual.app import App
 from textual.color import Color
+from textual.content import Content
 from textual.theme import BUILTIN_THEMES, Theme
+from textual.widgets import Header
 
-__all__ = ["GLYPHS", "STYLES", "Brand", "LookApp", "status"]
+__all__ = ["GLYPHS", "STYLES", "Brand", "FixedHeader", "LookApp", "status"]
 
 Result = TypeVar("Result")
 
@@ -65,6 +67,9 @@ _BAR_TINT = 0.04
 _STYLESHEET = """
 Header, .title-bar { background: $footer-background; }
 .title-bar { height: 1; width: 1fr; padding: 0 1; text-style: bold; }
+/* Textual's grows taller on a click, and has a button for the command palette. */
+FixedHeader { height: 1; }
+FixedHeader HeaderIcon, FixedHeader HeaderClockSpace { display: none; }
 
 Footer { height: 3; padding: 1 0; }
 .-medium Footer { padding: 1 2; }
@@ -154,6 +159,23 @@ def _terminal(base: TerminalTheme, shades: Mapping[str, str]) -> TerminalTheme:
         assert color.number is not None
         colors[color.number] = RichColor.parse(shade).get_truecolor()
     return TerminalTheme(base.background_color, base.foreground_color, colors[:8], colors[8:])
+
+
+class FixedHeader(Header):
+    """One line: the glyph of the app's brand in its accent, then the app's title.
+
+    It is for a `LookApp`, whose stylesheet keeps it to that line.
+    """
+
+    def __init__(
+        self, *, name: str | None = None, id: str | None = None, classes: str | None = None
+    ) -> None:
+        super().__init__(name=name, id=id, classes=classes)
+
+    def format_title(self) -> Content:
+        app = self.app
+        assert isinstance(app, LookApp)
+        return Content.assemble((f"{app.BRAND.glyph} ", "$accent"), super().format_title())
 
 
 class LookApp(App[Result]):
