@@ -39,13 +39,20 @@ supports = "python >=3.11"
 [[repokit.ci.job]]
 name = "check"
 system = "linux"
-versions = ["3.11", "3.14"]
+versions = ["3.14"]
 where = "github"
 reason = ""
+
+[[repokit.ci.job]]
+name = "check"
+system = "linux"
+versions = ["3.11"]
+where = "github"
+reason = "the oldest supported Python, with the lowest supported Textual (8.2.8) in place of the locked one, because no installer checks a tool's Textual against the range catkit_py.tui needs"
 
 [[repokit.ci.job]]
 name = "package"
 system = "linux"
 versions = ["3.14"]
 where = "github"
-reason = "installs the built wheel and sdist and imports the package, which catches packaging mistakes tests from the source tree can't see"
+reason = "installs the built wheel and sdist and imports the package, with and without Textual, which catches packaging mistakes tests from the source tree can't see"
