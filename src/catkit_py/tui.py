@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, ClassVar, TypeVar
 
 from rich.cells import cell_len
@@ -24,12 +25,17 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.color import Color
+from textual.command import CommandPalette
 from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.events import Resize
+from textual.geometry import Size
+from textual.layouts.factory import LAYOUT_MAP  # not public: a test guards it
+from textual.layouts.vertical import VerticalLayout
 from textual.screen import ModalScreen
 from textual.style import Style as TextualStyle
-from textual.theme import BUILTIN_THEMES, Theme
+from textual.theme import BUILTIN_THEMES, Theme, ThemeProvider
+from textual.widget import Widget
 from textual.widgets import Footer, Header, Label, Static
 from textual.widgets._footer import FooterKey  # not public: a test guards it
 
@@ -111,6 +117,7 @@ ModalScreen { align: center middle; }
 ModalScreen ToastRack { dock: top; align: right top; margin-bottom: 0; }
 
 .dialog {
+    layout: look-dialog;
     width: 76; max-width: 100%; height: auto; max-height: 90%;
     border: thick $accent; background: $surface; padding: 1 2;
 }
@@ -144,6 +151,39 @@ KeysPanel > .dialog { border-title-style: bold; }
 .form .foot > .hint { margin-left: 0; padding-top: 1; }
 .form .foot Button { margin-left: 1; }
 """
+
+
+class _DialogLayout(VerticalLayout):
+    """Textual's vertical layout, for a box that can hold docked parts alone.
+
+    Textual gives docked parts no room in a box as tall as its content, so a dialog
+    with only a title and hints would be empty (design.md, *The stylesheet*).
+    """
+
+    name = "look-dialog"
+
+    def get_content_height(
+        self, widget: Widget, container: Size, viewport: Size, width: int
+    ) -> int:
+        parts = widget.displayed_children
+        if not parts or not all(part.styles.is_docked for part in parts):
+            return super().get_content_height(widget, container, viewport, width)
+        # The rows each part takes at its edge, and its margin towards the other one.
+        # Parts at the same edge are drawn over each other, so the largest counts.
+        tops, bottoms = [(0, 0)], [(0, 0)]
+        for placement in widget.arrange(Size(width, 0)).placements:
+            styles, height = placement.widget.styles, placement.region.height
+            if styles.dock == "top":
+                tops.append((styles.margin.top + height, styles.margin.bottom))
+            elif styles.dock == "bottom":
+                bottoms.append((height + styles.margin.bottom, styles.margin.top))
+        return max(
+            top + max(below, above) + bottom for top, below in tops for bottom, above in bottoms
+        )
+
+
+# The names a stylesheet's `layout` can have.
+LAYOUT_MAP[_DialogLayout.name] = _DialogLayout
 
 
 @dataclass(frozen=True)
@@ -445,11 +485,21 @@ class KeysPanel(ModalScreen[None]):
         return rows
 
 
+class _Themes(ThemeProvider):
+    """The palette's list of themes, where choosing one is a pick."""
+
+    @property
+    def commands(self) -> list[tuple[str, Callable[[], None]]]:
+        app = self.app
+        assert isinstance(app, LookApp)
+        return [(name, partial(app._look_pick, name)) for name, _ in super().commands]
+
+
 class LookApp(App[Result]):
     """Textual's `App` with the shared look. It takes what `App` takes.
 
-    It offers its brand's dark and light theme and no others, and starts in the
-    dark one (DEC-8).
+    It offers its brand's dark and light theme and no others (DEC-8). It starts in the
+    light one when `look_theme` is `light`, and in the dark one for anything else.
     """
 
     BRAND: ClassVar[Brand]
@@ -458,7 +508,7 @@ class LookApp(App[Result]):
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (_WIDE, "-wide")]  # noqa: RUF012
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]  # noqa: RUF012
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, look_theme: str | None = None, **kwargs: Any) -> None:
         brand = self.BRAND
         dark, light = (
             _theme(BUILTIN_THEMES[f"textual-{kind}"], f"{brand.name}-{kind}", accent, shades)
@@ -467,13 +517,19 @@ class LookApp(App[Result]):
                 ("light", brand.accent_light, _LIGHT),
             )
         )
+        first = light if look_theme == "light" else dark
         # Before App's own start, which would go by $TEXTUAL_THEME.
-        self.set_reactive(App.theme, dark.name)
+        self.set_reactive(App.theme, first.name)
         super().__init__(*args, **kwargs)
         for name in self.available_themes:
             self.unregister_theme(name)
         self.register_theme(dark)
         self.register_theme(light)
+        # The classes a switch sets. App didn't have these themes yet, and took the
+        # light one for a dark one.
+        self.add_class(f"-theme-{first.name}", update=False)
+        self.set_class(first.dark, "-dark-mode", update=False)
+        self.set_class(not first.dark, "-light-mode", update=False)
         self.ansi_theme_dark = _terminal(self.ansi_theme_dark, _DARK)
         self.ansi_theme_light = _terminal(self.ansi_theme_light, _LIGHT)
         # App read them before it had these themes, and a tool's stylesheet is
@@ -483,3 +539,23 @@ class LookApp(App[Result]):
         # of two rules as specific, the later one wins. As DEFAULT_CSS it would
         # lose to Textual's.
         self.stylesheet.add_source(_STYLESHEET, read_from=(__file__, "_STYLESHEET"))
+
+    def look_theme_picked(self, theme: str) -> None:
+        """Called when the user has picked a theme, with `dark` or `light` (DEC-12).
+
+        A tool overrides it to save the word, and gives it back as `look_theme` at the
+        next start. The start, and a theme the tool sets itself, aren't reported.
+        """
+
+    def search_themes(self) -> None:
+        """Textual's list of themes, which reports the one that is picked."""
+        self.push_screen(CommandPalette(providers=[_Themes], placeholder="Search for themes…"))
+
+    def action_toggle_dark(self) -> None:
+        """Switches between the brand's two themes, as a pick of the user's."""
+        kind = "light" if self.current_theme.dark else "dark"
+        self._look_pick(f"{self.BRAND.name}-{kind}")
+
+    def _look_pick(self, name: str) -> None:
+        self.theme = name
+        self.look_theme_picked("dark" if self.current_theme.dark else "light")

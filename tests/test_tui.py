@@ -163,7 +163,7 @@ def test_it_adds_only_its_documented_names_to_app():
         BRAND = Plume.BRAND
 
     ours, textuals = Bare(), App()
-    assert public(dir(ours)) - public(dir(textuals)) == {"BRAND"}
+    assert public(dir(ours)) - public(dir(textuals)) == {"BRAND", "look_theme_picked"}
     # Where Textual keeps the value of an attribute of its own isn't a new name.
     kept = {f"_reactive_{name}" for name in dir(textuals)}
     private = {n for n in dir(ours) if n.startswith("_")} - set(dir(textuals)) - kept
