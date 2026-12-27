@@ -11,22 +11,36 @@ the tool requires it, within `>=8.2.8,<9` (DEC-7).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar, TypeVar
 
+from rich.cells import cell_len
 from rich.color import Color as RichColor
 from rich.style import Style
 from rich.terminal_theme import TerminalTheme
 from rich.text import Text
-from textual.app import App
+from textual.app import App, ComposeResult
+from textual.binding import Binding, BindingType
 from textual.color import Color
 from textual.content import Content
+from textual.events import Resize
 from textual.style import Style as TextualStyle
 from textual.theme import BUILTIN_THEMES, Theme
-from textual.widgets import Header, Label
+from textual.widgets import Footer, Header, Label, Static
+from textual.widgets._footer import FooterKey  # not public: a test guards it
 
-__all__ = ["GLYPHS", "STYLES", "Brand", "FixedHeader", "KeyHints", "LookApp", "status"]
+__all__ = [
+    "GLYPHS",
+    "STYLES",
+    "BarKeys",
+    "Brand",
+    "FixedHeader",
+    "KeyHints",
+    "KeysBar",
+    "LookApp",
+    "status",
+]
 
 Result = TypeVar("Result")
 
@@ -65,6 +79,9 @@ _LIGHT = {
 # How much of the text colour the header's and footer's background has (DEC-9).
 _BAR_TINT = 0.04
 
+# The columns from which a screen is `-wide`.
+_WIDE = 120
+
 _STYLESHEET = """
 Header, .title-bar { background: $footer-background; }
 .title-bar { height: 1; width: 1fr; padding: 0 1; text-style: bold; }
@@ -80,6 +97,9 @@ Footer { height: 3; padding: 1 0; }
 .-short.-wide Footer { padding: 0 3; }
 /* Not the keys of a group, which Textual keeps together. */
 .-wide Footer > FooterKey { margin-right: 2; }
+
+KeysBar > .keys-gap { width: 1fr; min-width: 1; height: 1; }
+KeysBar > .keys-gap.-alone { min-width: 0; }
 
 /* The bar alone: its default colour is also the selected row's (DEC-9). */
 Underline > .underline--bar { color: $accent; }
@@ -187,6 +207,133 @@ class FixedHeader(Header):
         return Content.assemble((f"{app.BRAND.glyph} ", "$accent"), super().format_title())
 
 
+@dataclass(frozen=True, kw_only=True)
+class BarKeys:
+    """What a `KeysBar` shows now. An action is named as its binding has it."""
+
+    left: Iterable[str] = ()
+    """The actions always at the left end."""
+    useful: Iterable[str] = ()
+    """Those shown between the ends while they fit, most useful first."""
+    right: Iterable[str] = ()
+    """The actions always at the right end."""
+    only: Iterable[BindingType] = ()
+    """While there are any, these bindings are shown and nothing else."""
+
+
+class _Entries:
+    """The bar's entries for some bindings: one for each action, by its first
+    key, or for all the actions of a `Binding.Group` together."""
+
+    def __init__(self, bindings: Iterable[BindingType]) -> None:
+        self._first: dict[str, Binding] = {}
+        for binding in Binding.make_bindings(bindings):
+            self._first.setdefault(binding.action, binding)
+        self._groups: dict[Binding.Group, list[Binding]] = {}
+        for binding in self._first.values():
+            if binding.group:
+                self._groups.setdefault(binding.group, []).append(binding)
+
+    def named(
+        self, actions: Iterable[str], but: Iterable[list[Binding]] = ()
+    ) -> list[list[Binding]]:
+        """The entries these actions are in, each once, without those in `but`."""
+        found: list[list[Binding]] = []
+        for action in actions:
+            if binding := self._first.get(action):
+                entry = self._groups[binding.group] if binding.group else [binding]
+                if entry not in found and entry not in but:
+                    found.append(entry)
+        return found
+
+    def all(self) -> list[list[Binding]]:
+        return self.named(self._first)
+
+
+class KeysBar(Footer):
+    """A footer with the keys worth pressing now.
+
+    `keys` is called each time the bar is drawn, which is when Textual's own footer
+    is (a tool calls `refresh_bindings` when its answer changes) and when the bar's
+    width changes. A key that is left out still works.
+    """
+
+    def __init__(
+        self,
+        bindings: Iterable[BindingType],
+        keys: Callable[[], BarKeys],
+        *,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(
+            name=name, id=id, classes=classes, compact=True, show_command_palette=False
+        )
+        self._look_entries = _Entries(bindings)
+        self._look_keys = keys
+        self._look_fitted = (0, 0)
+
+    def compose(self) -> ComposeResult:
+        if not self.size.width:
+            return  # not laid out yet: the first resize draws it
+        gap = 3 if self.app.size.width >= _WIDE else 1
+        keys = self._look_keys()
+        if only := _Entries(keys.only).all():
+            yield from self._look_row(only, gap)
+            return
+        left = self._look_entries.named(keys.left)
+        right = self._look_entries.named(keys.right, but=left)
+        room = self.size.width - sum(self._look_width(entry) + gap for entry in left + right)
+        for entry in self._look_entries.named(keys.useful, but=left + right):
+            # No gap after the last one, which every entry so far has counted.
+            if (width := self._look_width(entry)) <= room:
+                left.append(entry)
+                room -= width + gap
+        yield from self._look_row(left, gap)
+        if right:
+            yield Static(classes="keys-gap" if left else "keys-gap -alone")
+            yield from self._look_row(right, gap)
+
+    def on_resize(self, event: Resize) -> None:
+        # New keys can cause a resize too, of the same width.
+        now = (event.size.width, self.app.size.width)
+        if now != self._look_fitted:
+            self._look_fitted = now
+            self.refresh(recompose=True)
+
+    def _look_row(self, entries: list[list[Binding]], gap: int) -> Iterable[FooterKey]:
+        for number, entry in enumerate(entries, 1):
+            *others, last = entry
+            for binding in others:
+                yield self._look_key(binding, "", self._look_inner_gap(entry))
+            yield self._look_key(last, self._look_label(entry), gap if number < len(entries) else 0)
+
+    def _look_key(self, binding: Binding, label: str, gap: int) -> FooterKey:
+        key = FooterKey(binding.key, self.app.get_key_display(binding), label, binding.action)
+        # Not FooterKey's own parameter, which would take it as markup.
+        key.tooltip = Content(binding.tooltip or binding.description) or None
+        # Here and not in the stylesheet, so that what is drawn is what was measured.
+        key.styles.margin = (0, gap, 0, 0)
+        return key
+
+    def _look_width(self, entry: list[Binding]) -> int:
+        label = self._look_label(entry)
+        keys = sum(cell_len(self.app.get_key_display(binding)) for binding in entry)
+        between = self._look_inner_gap(entry) * (len(entry) - 1)
+        return keys + between + (cell_len(label) + 1 if label else 0)
+
+    @staticmethod
+    def _look_label(entry: list[Binding]) -> str:
+        group = entry[0].group
+        return group.description if group and len(entry) > 1 else entry[0].description
+
+    @staticmethod
+    def _look_inner_gap(entry: list[Binding]) -> int:
+        group = entry[0].group
+        return 0 if group and group.compact else 1
+
+
 class KeyHints(Label):
     """The line of keys at the foot of a dialog.
 
@@ -233,7 +380,7 @@ class LookApp(App[Result]):
     BRAND: ClassVar[Brand]
 
     # The screen gets the class of the last one it reaches, in each direction.
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (120, "-wide")]  # noqa: RUF012
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (100, "-medium"), (_WIDE, "-wide")]  # noqa: RUF012
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]  # noqa: RUF012
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
