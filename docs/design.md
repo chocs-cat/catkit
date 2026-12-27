@@ -263,22 +263,35 @@ nor a button for the command palette, whose key, `ctrl+p`, still opens it.
 - `KeysBar(bindings, keys)` is a footer that shows the keys worth pressing now.
   `keys` is called each time it is drawn and returns a `BarKeys`: the actions
   always at the `left` and `right` ends, and between them the `useful` ones, most
-  useful first, as far as they fit. When it has bindings in `only`, the bar shows
-  those and nothing else.
+  useful first. One that doesn't fit is left out, and the next ones still get their
+  chance. When it has bindings in `only`, the bar shows those and nothing else. The
+  fields are given by name, and each is empty unless given.
+- The bar is drawn again when Textual's own footer is, so when the focus moves or
+  the tool calls `refresh_bindings`, and when its width changes.
 - `KeysPanel(bindings, groups, extra)` is a dialog that lists every binding it is
-  given, under the headings `groups` puts their actions in, then the rows in
-  `extra`, such as what the mouse does. It leaves none out: one in no group
-  comes last.
+  given. `groups` has the actions under each heading. `extra`, which can be left
+  out, has rows of two texts under each of its own, such as what the mouse does; they
+  come after the groups. The panel leaves no binding out: one in no group comes last.
+- In both, `bindings` is whatever a `BINDINGS` list can hold, and an action is named
+  as its binding has it, arguments included. A name that no binding has is skipped,
+  and is never an error.
 - In both, a key's short label is its binding's description and its line in the
-  panel is the tooltip. In the bar, bindings that share a Textual
-  `Binding.Group` have one entry, with the group's description, and naming one of
-  their actions shows them all.
+  panel is the tooltip, or the description when it has none. The panel has all the
+  keys of an action on one line, and the bar only the first.
+- In the bar, bindings that share a Textual `Binding.Group` have one entry, with the
+  group's description, and naming one of their actions shows them all. Nothing is
+  shown twice: an action named at an end isn't repeated between them.
 - The bar only shows keys. Whether one works is up to the app's bindings, and a
   key the bar leaves out still does.
 - `KeyHints(*hints)` is the line of keys at the foot of a dialog. A hint is its
   text and the action of the screen that a click runs, or an empty string for
-  none. `show(*hints)` replaces them. The text is Textual markup, so it never
-  holds anything from outside the tool.
+  none. `show(*hints)` replaces them, and with none the line stays, empty. The text
+  is Textual markup, so it never holds anything from outside the tool. The class
+  `dim` makes the line quieter, for a dialog whose keys aren't its question.
+- Directly in a `dialog`, `KeyHints` stays in view at the bottom by itself. In one
+  that has a `foot`, it goes in the `foot`, beside the buttons.
+- The three take a `name`, an `id` and `classes` too, by name, as any widget or
+  screen does.
 - Any mouse button presses a key or a button, as in Textual (DEC-11).
 
 ### Remembering the theme
