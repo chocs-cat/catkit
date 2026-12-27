@@ -78,7 +78,7 @@ counts as the day's look.
 
 `catkit_py.tui` makes the tools' full-screen interfaces look alike. An app based on
 `LookApp`, which is Textual's `App` with the shared look, has a dark and a light theme
-in its own accent, and starts in the dark one:
+in its own accent. It starts in the dark one unless it is told otherwise:
 
 ```python
 from textual.app import ComposeResult
@@ -127,6 +127,27 @@ It stays one line when clicked, and `ctrl+p` still opens the command palette.
 the screen follows a change of theme by itself. `STYLES` has each colour as a Rich
 style and `GLYPHS` each glyph; in a stylesheet the colours are `$status-ok` and so on.
 
+The user picks a theme in the command palette, or with a key that the tool binds to
+Textual's `toggle_dark` action. The app then calls `look_theme_picked` with `dark` or
+`light`, which the tool saves where it likes and gives back as `look_theme` at the next
+start. With `None`, or any word but `light`, the app starts dark:
+
+```python
+from pathlib import Path
+
+saved = Path.home() / ".config/mytool/theme"
+
+
+class MyRememberingApp(MyApp):
+    def look_theme_picked(self, theme: str) -> None:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(theme)
+
+
+theme = saved.read_text() if saved.exists() else None
+MyRememberingApp(look_theme=theme).run()
+```
+
 `KeysBar` is a footer with only the keys worth pressing now. It asks the tool each time
 it is drawn: the actions in `left` and `right` are always there, and those in `useful`,
 most useful first, while they fit. While `only` has bindings, it shows just those.
@@ -141,7 +162,7 @@ KeyHints(("[b]y[/b] close", "answer(True)"), ("[b]n[/b] cancel", "answer(False)"
 ```
 
 The app also brings a stylesheet, which a tool uses by giving its widgets classes:
-`dialog` for the box of a modal screen, with a `title` and a `body` that scrolls;
+`dialog` for the box of a modal screen, with a `title` and, if it needs one, a `body` that scrolls;
 `form` for settings and editors; and `title-bar`, `divided-left` and `divided-top`. A
 rule as specific in the tool's own `CSS` wins.
 [*The stylesheet*](https://github.com/chocs-cat/catkit-py/blob/master/docs/design.md#the-stylesheet)
