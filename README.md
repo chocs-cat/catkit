@@ -17,7 +17,7 @@ use it.
 Add it to a project's dependencies, capped below the next minor version:
 
 ```bash
-uv add 'catkit-py>=0.1,<0.2'
+uv add 'catkit-py>=0.2,<0.3'
 ```
 
 It needs Python 3.11 or later, on macOS or Linux, and has no dependencies of its own.
