@@ -16,8 +16,9 @@ unrelated project. The Go tools don't use it.
 ## Commands
 
 - `uv sync`: set up a fresh checkout.
-- `make check`: ruff, ty and the tests, as CI runs them. Run it before every
-  push.
+- `make check`: ruff, ty and the tests, as CI runs them. Run it once on the
+  finished change, before the pull request is marked ready; earlier pushes need
+  only the related tests and ruff.
 - `uv run pytest tests/test_package.py`: one test file.
 
 ## Workflow
